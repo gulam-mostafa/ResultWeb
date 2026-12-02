@@ -632,7 +632,7 @@ export function SchoolDataProvider({ children }) {
   });
 
   const canEditSubject = useCallback(
-    (classId, subjectId) => canTeacherEditSubject(user, classId, subjectId),
+    (classId, subjectId, sectionId = null) => canTeacherEditSubject(user, classId, subjectId, sectionId),
     [user],
   );
 
@@ -647,6 +647,8 @@ export function SchoolDataProvider({ children }) {
     getStudentClassRank,
     getClassRankMap,
     getSubjectEntry,
+    getActivityEntry,
+    getActivityScale,
     setMark,
     setStudentMarks,
     applyTermMarks,
@@ -1192,6 +1194,8 @@ export function SchoolDataProvider({ children }) {
       getStudentClassRank,
       getClassRankMap,
       getSubjectEntry,
+      getActivityEntry,
+      getActivityScale,
       getRemark,
       resultConfigs,
       saveResultConfig,
@@ -1264,6 +1268,8 @@ export function SchoolDataProvider({ children }) {
       getStudentClassRank,
       getClassRankMap,
       getSubjectEntry,
+      getActivityEntry,
+      getActivityScale,
       getRemark,
       resultConfigs,
       saveResultConfig,

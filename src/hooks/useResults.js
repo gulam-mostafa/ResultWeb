@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TERMS } from '../utils/constants.js';
 import { DEFAULT_ACTIVE_YEAR, isCompleteSchoolRef } from '../context/AuthContext.jsx';
 import {
@@ -8,8 +8,16 @@ import {
   subjectTermEntry,
   toMark,
 } from '../utils/resultEngine.js';
-import { normalizeResultConfig, round2 } from '../utils/resultConfig.js';
+import { RESULT_TERM_IDS, normalizeResultConfig, round2 } from '../utils/resultConfig.js';
 import { toEnglishNumber } from '../utils/banglaNumberFormatter.js';
+import {
+  activityTotalsByStudent,
+  appClassIdOf,
+  appliedScalePercent,
+  manualScalePercent,
+  normalizeActivities,
+  subscribeActivity,
+} from '../services/database/activityService.js';
 import {
   createEmptyMarks,
   normalizeSessionYear,
@@ -53,6 +61,110 @@ export function useResults({
   const tenantRef = schoolRef ?? null;
   const canWriteCloud = Boolean(tenantRef && isCompleteSchoolRef(tenantRef));
   const year = normalizeSessionYear(activeYear, DEFAULT_ACTIVE_YEAR);
+
+  /**
+   * শিক্ষার্থীর অ্যাক্টিভিটি নম্বর (এক বছরের পুরো গাছ — `sessions/{year}/activity`)।
+   * গ্রিড, মোডাল, প্রমোশন-মেধা — সব গণনাই এই ডেটা দিয়ে হয়; অ্যাক্টিভিটি না
+   * থাকলে পুরনো হিসাবই থাকে (ইঞ্জিনে activity না পাঠালে কিছু বদলায় না)।
+   */
+  const [activityTree, setActivityTree] = useState(null);
+  useEffect(() => {
+    if (!tenantRef || !year) {
+      setActivityTree(null);
+      return undefined;
+    }
+    return subscribeActivity(tenantRef, year, setActivityTree);
+  }, [tenantRef, year]);
+
+  /**
+   * অ্যাক্টিভিটি লুকআপ — `{ [classId]: { [subjectId]: { [termId]: {
+   *   totalsByStudent, scalePercent, manualPercent, maxRaw, formativeFull } } } }`।
+   * পারসেন্ট (class, subject, term)-এ একটাই: শিক্ষকের সেট করা মান থাকলে সেটাই,
+   * নইলে অটো (সর্বোচ্চ মোট পূর্ণমান ছাড়ালে সেই অনুপাতে)।
+   */
+  const activityLookup = useMemo(() => {
+    const lookup = {};
+    if (!activityTree || typeof activityTree !== 'object') return lookup;
+    const students = Array.isArray(dataset?.students) ? dataset.students : [];
+    const marks = dataset?.marks ?? {};
+    RESULT_TERM_IDS.forEach((termId) => {
+      const termNode = activityTree?.[termId] ?? {};
+      Object.entries(termNode).forEach(([classKey, subjects]) => {
+        const classId = appClassIdOf(classKey);
+        const config = normalizeResultConfig(resultConfigs?.[classId] ?? null, classId || 'c3');
+        Object.entries(subjects ?? {}).forEach(([subjectId, raw]) => {
+          const subject = config.subjects.find((item) => item.id === subjectId);
+          if (!subject?.split) return;
+          const activities = normalizeActivities(raw);
+          if (!activities.length) return;
+          const totalsByStudent = activityTotalsByStudent(activities);
+          const classStudents = students.filter((student) => student?.classId === classId);
+          const rawTotals = classStudents
+            .map((student) => {
+              const formative = toMark(marks?.[student.id]?.[`${subjectId}:formative`]?.[termId]);
+              const summative = toMark(marks?.[student.id]?.[`${subjectId}:summative`]?.[termId]);
+              const plain = toMark(marks?.[student.id]?.[subjectId]?.[termId]);
+              if (formative === null && summative === null && plain === null) return null;
+              return (formative ?? 0) + (totalsByStudent[student.id] ?? 0);
+            })
+            .filter((value) => value !== null);
+          const manualPercent = manualScalePercent(config, subjectId, termId);
+          const scalePercent = appliedScalePercent({
+            formativeFull: subject.formativeFull,
+            rawTotals,
+            manualPercent,
+          });
+          const maxRaw = rawTotals.length ? Math.max(...rawTotals) : 0;
+          lookup[classId] = lookup[classId] ?? {};
+          lookup[classId][subjectId] = lookup[classId][subjectId] ?? {};
+          lookup[classId][subjectId][termId] = {
+            totalsByStudent, scalePercent, manualPercent, maxRaw,
+            formativeFull: subject.formativeFull,
+          };
+        });
+      });
+    });
+    return lookup;
+  }, [activityTree, dataset?.marks, dataset?.students, resultConfigs]);
+
+  /** এক শিক্ষার্থীর অ্যাক্টিভিটি-ম্যাপ (ইঞ্জিনের `activityBySubjectTerm` আকারে)। */
+  const activityForStudent = useCallback((studentId, classId) => {
+    const bySubject = activityLookup?.[classId] ?? {};
+    const out = {};
+    Object.entries(bySubject).forEach(([subjectId, terms]) => {
+      out[subjectId] = {};
+      Object.entries(terms).forEach(([termId, info]) => {
+        out[subjectId][termId] = {
+          total: info?.totalsByStudent?.[studentId] ?? 0,
+          scalePercent: info?.scalePercent ?? 100,
+        };
+      });
+    });
+    return out;
+  }, [activityLookup]);
+
+  /** এক (শিক্ষার্থী, বিষয়, টার্ম)-এর অ্যাক্টিভিটি — গ্রিড/ফর্মের প্রুফিংয়ের জন্য। */
+  const getActivityEntry = useCallback((studentId, classId, subjectId, termId) => {
+    const info = activityLookup?.[classId]?.[subjectId]?.[termId];
+    if (!info) return null;
+    return {
+      total: info.totalsByStudent?.[studentId] ?? 0,
+      scalePercent: info.scalePercent ?? 100,
+    };
+  }, [activityLookup]);
+
+  /** এক (শ্রেণি, বিষয়, টার্ম)-এর প্রযোজ্য পারসেন্ট + অটো/ম্যানুয়াল তথ্য। */
+  const getActivityScale = useCallback((classId, subjectId, termId) => {
+    const info = activityLookup?.[classId]?.[subjectId]?.[termId];
+    if (!info) return null;
+    return {
+      percent: info.scalePercent ?? 100,
+      manualPercent: info.manualPercent ?? null,
+      mode: info.manualPercent !== null && info.manualPercent !== undefined ? 'manual' : 'auto',
+      maxRaw: info.maxRaw ?? 0,
+      formativeFull: info.formativeFull ?? 0,
+    };
+  }, [activityLookup]);
   /**
    * A frozen class takes no marks or remarks — the grid disables its inputs too;
    * this is the defence-in-depth that makes a stray call a no-op instead of a
@@ -64,11 +176,14 @@ export function useResults({
     return typeof isClassLocked === 'function' ? isClassLocked(classId) === true : false;
   }, [isClassLocked]);
 
-  /** এই (class, subject)-এ নম্বর লেখা যাবে কি না — না দিলে (null) সব বিষয়ে লেখা যায়। */
-  const subjectAllowed = useCallback((classId, subjectId) => {
+  /**
+   * এই (class, section, subject)-এ নম্বর লেখা যাবে কি না — না দিলে (null) সব
+   * বিষয়ে লেখা যায়। `sectionId` না দিলে যেকোনো শাখার দায়িত্বই চলে (আগের আচরণ)।
+   */
+  const subjectAllowed = useCallback((classId, subjectId, sectionId = null) => {
     if (typeof canEditSubject !== 'function') return true;
     if (!subjectId) return false;
-    return canEditSubject(classId, subjectId) === true;
+    return canEditSubject(classId, subjectId, sectionId) === true;
   }, [canEditSubject]);
 
   /** The active school's configuration of one class (factory defaults when unset). */
@@ -102,18 +217,28 @@ export function useResults({
     (studentId) => computeConsolidatedResult(
       dataset.marks?.[studentId] ?? {},
       configForStudent(studentId),
+      activityForStudent(studentId, classIdForStudent(studentId)),
     ),
-    [dataset.marks, configForStudent],
+    [dataset.marks, configForStudent, activityForStudent, classIdForStudent],
   );
 
   /** Term-scoped result (১ম/২য় প্রান্তিক/বার্ষিক মূল্যায়ন) with the class config. */
   const getTermResult = useCallback(
-    (studentId, termId) => computeTermResultForConfig(
-      dataset.marks?.[studentId] ?? {},
-      configForStudent(studentId),
-      termId,
-    ),
-    [dataset.marks, configForStudent],
+    (studentId, termId) => {
+      const classId = classIdForStudent(studentId);
+      const bySubject = activityForStudent(studentId, classId);
+      const termMap = {};
+      Object.entries(bySubject).forEach(([subjectId, terms]) => {
+        if (terms?.[termId]) termMap[subjectId] = terms[termId];
+      });
+      return computeTermResultForConfig(
+        dataset.marks?.[studentId] ?? {},
+        configForStudent(studentId),
+        termId,
+        termMap,
+      );
+    },
+    [dataset.marks, configForStudent, activityForStudent, classIdForStudent],
   );
 
   const getRemark = useCallback(
@@ -150,14 +275,20 @@ export function useResults({
       const students = getStudentsOfClass(classId);
       const rows = students.map((student) => {
         const studentMarks = dataset.marks?.[student.id] ?? {};
+        const bySubject = activityForStudent(student.id, classId);
         const result = tabId === 'consolidated'
-          ? computeConsolidatedResult(studentMarks, config)
-          : computeTermResultForConfig(studentMarks, config, tabId);
+          ? computeConsolidatedResult(studentMarks, config, bySubject)
+          : computeTermResultForConfig(
+            studentMarks, config, tabId,
+            Object.fromEntries(Object.entries(bySubject).map(([subjectId, terms]) => [
+              subjectId, terms?.[tabId] ?? null,
+            ]).filter(([, value]) => value !== null)),
+          );
         return { student, studentId: student.id, result };
       });
       return rankClassRows(rows, { assignNewRoll: tabId === 'consolidated' });
     },
-    [dataset.marks, getResultConfig, getStudentsOfClass],
+    [dataset.marks, getResultConfig, getStudentsOfClass, activityForStudent],
   );
 
   /** Class-level analytics: every pupil's consolidated result + merit ranking. */
@@ -210,9 +341,9 @@ export function useResults({
   const getClassRankMap = useCallback(
     (classId) => {
       const cache = rankCache.current;
-      if (cache.marks !== dataset.marks || cache.students !== dataset.students || cache.configs !== resultConfigs) {
+      if (cache.marks !== dataset.marks || cache.students !== dataset.students || cache.configs !== resultConfigs || cache.activity !== activityTree) {
         rankCache.current = {
-          marks: dataset.marks, students: dataset.students, configs: resultConfigs, byClass: new Map(),
+          marks: dataset.marks, students: dataset.students, configs: resultConfigs, activity: activityTree, byClass: new Map(),
         };
       }
       const store = rankCache.current.byClass;
@@ -221,7 +352,7 @@ export function useResults({
       store.set(classId, byStudentId);
       return byStudentId;
     },
-    [dataset.marks, dataset.students, resultConfigs, getClassRows],
+    [dataset.marks, dataset.students, resultConfigs, activityTree, getClassRows],
   );
 
   const getStudentClassRank = useCallback(
@@ -273,7 +404,8 @@ export function useResults({
       if (classLocked(classId)) return;
       // নিজের বিষয় ছাড়া অন্য বিষয়ের নম্বর — গ্রিডের ঘর লক থাকে, তাই এখানে
       // পৌঁছানো মানেই পুরনো রেন্ডার বা বাইপাস চেষ্টা; লেখা হবে না।
-      if (!subjectAllowed(classId, subjectId)) return;
+      // (শাখাও মেলে — অন্য শাখার একই বিষয়ে লেখা যাবে না।)
+      if (!subjectAllowed(classId, subjectId, student?.section ?? null)) return;
       const config = normalizeResultConfig(resultConfigs?.[classId] ?? null, classId || 'c3');
       const subject = config.subjects.find((item) => item.id === subjectId) ?? null;
       const isComponent = component === 'formative' || component === 'summative';
@@ -343,7 +475,7 @@ export function useResults({
           const perSubject = {};
           Object.entries(next).forEach(([key, terms]) => {
             const [subjectId, component = 'total'] = String(key).split(':');
-            if (!subjectAllowed(student.classId, subjectId)) return;
+            if (!subjectAllowed(student.classId, subjectId, student?.section ?? null)) return;
             const raw = terms?.[term.id];
             if (raw === undefined || raw === null || raw === '') return;
             perSubject[subjectId] = perSubject[subjectId] ?? {};
@@ -369,7 +501,7 @@ export function useResults({
         const merged = { ...next };
         Object.keys(previous).forEach((key) => {
           const [subjectId] = String(key).split(':');
-          if (!subjectAllowed(student?.classId, subjectId)) merged[key] = previous[key];
+          if (!subjectAllowed(student?.classId, subjectId, student?.section ?? null)) merged[key] = previous[key];
         });
         return { ...prev, marks: { ...prev.marks, [studentId]: merged } };
       });
@@ -410,11 +542,15 @@ export function useResults({
       // বিষয়গুলোই শুধু থাকে; বাকিগুলো ফাইল থেকে বাদ যায়।
       let dropped = 0;
       const allowedEntries = {};
+      const sectionByStudent = new Map(
+        (datasetRef.current?.students ?? []).map((student) => [student?.id, student?.section ?? null]),
+      );
       studentIds.forEach((studentId) => {
         const kept = {};
+        const sectionId = sectionByStudent.get(studentId) ?? null;
         Object.entries(fieldEntries[studentId] ?? {}).forEach(([fieldKey, payload]) => {
           const [subjectId] = String(fieldKey).split(':');
-          if (subjectAllowed(meta.classId, subjectId)) kept[fieldKey] = payload;
+          if (subjectAllowed(meta.classId, subjectId, sectionId)) kept[fieldKey] = payload;
           else dropped += 1;
         });
         if (Object.keys(kept).length) allowedEntries[studentId] = kept;
@@ -503,9 +639,12 @@ export function useResults({
       const config = configForStudent(studentId);
       const subject = config.subjects.find((item) => item.id === subjectId);
       if (!subject) return null;
-      return subjectTermEntry(subject, dataset.marks?.[studentId] ?? {}, termId, config.passMark);
+      return subjectTermEntry(
+        subject, dataset.marks?.[studentId] ?? {}, termId, config.passMark,
+        getActivityEntry(studentId, classIdForStudent(studentId), subjectId, termId),
+      );
     },
-    [configForStudent, dataset.marks],
+    [configForStudent, dataset.marks, getActivityEntry, classIdForStudent],
   );
 
   return {
@@ -519,6 +658,9 @@ export function useResults({
     getStudentClassRank,
     getClassRankMap,
     getSubjectEntry,
+    getActivityEntry,
+    getActivityScale,
+    activityTree,
     setMark,
     setStudentMarks,
     applyTermMarks,

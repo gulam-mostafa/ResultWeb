@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownUp, CheckCircle2, Crown, Info, Star } from 'lucide-react';
 import { formatBanglaDecimal, toBanglaNumber, toEnglishNumber } from '../../utils/banglaNumberFormatter.js';
+import { proofTone } from '../../utils/markProofing.js';
 import { configEntryFields } from '../../utils/resultConfig.js';
 import { rankClassRows, subjectTermEntry } from '../../utils/resultEngine.js';
 import { clsx } from '../../utils/clsx.js';
@@ -70,43 +71,6 @@ const sameValue = (a, b) => {
 /** A committed value waits at most this long for the store to confirm it. */
 const PENDING_TTL_MS = 8000;
 
-/**
- * Proofing colour of one entered cell — the three-tier result check, strongest first:
- *
- *   1. WRONG MARK (error red + red border) — the typed value is above the field's set
- *      max (e.g. 35 in a 30-mark field), negative, or not a number. `setMark` stores
- *      an over-max value as-is (it only clamps negatives to 0), so the error state
- *      stays visible after saving, not just while typing.
- *   2. COMBINED BELOW PASS (light red, warning-like) — the subject's formative +
- *      summative total is below the pass mark (default 33% of the subject's full
- *      mark, from the result config). Applied to that subject's entered cells.
- *   3. SINGLE COMPONENT BELOW 33% (light yellow) — this component alone is below
- *      the pass mark's share of ITS OWN max (e.g. pass 33 ⇒ formative max 30 needs
- *      ≥ 9.9, summative max 70 needs ≥ 23.1). Never hard-coded 30/70.
- *   4. Golden (light green) — the subject is at/above the golden mark.
- *
- * Precedence: error > light red > light yellow > section tint. The classes are
- * Tailwind utilities, so they beat the batch-5b section tints (component layer)
- * wherever they apply. Empty cells (`numeric === null`) are never coloured as
- * failing — a pupil with no marks at all shows no proofing colour.
- */
-function proofTone({ entry, numeric, fieldMax, passMark, goldenMark, invalid }) {
-  if (invalid) {
-    return 'border-rose-600 bg-rose-100 text-rose-800 ring-1 ring-rose-500/50 dark:border-rose-400 dark:bg-rose-950/60 dark:text-rose-200';
-  }
-  if (numeric === null || !entry?.hasAnyMark) return '';
-  if (!entry.isPass) {
-    return 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-200';
-  }
-  const threshold = (Number(passMark) / 100) * Number(fieldMax);
-  if (Number.isFinite(numeric) && numeric >= 0 && numeric < threshold) {
-    return 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200';
-  }
-  if (entry.percent >= goldenMark) {
-    return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200';
-  }
-  return '';
-}
 
 /** Visual class of one group (header / cell background / input tint). */
 const GROUP_STYLE = {
@@ -167,8 +131,10 @@ export default function SpreadsheetMarksGrid({
   onEntry,
   setMark,
   canEdit = false,
-  /** `(subjectId) => boolean` — this teacher may edit only their own subjects. */
+  /** `(subjectId, sectionId) => boolean` — this teacher may edit only their own subjects. */
   canEditSubject = null,
+  /** `(studentId, subjectId, termId) => { total, scalePercent } | null` — activity marks. */
+  activityFor = null,
   /** Click on a pupil's NAME → the profile & result-details modal. */
   onShowStudent,
   /** Click on the মন্তব্য cell → the editable remark modal. */
@@ -413,11 +379,14 @@ export default function SpreadsheetMarksGrid({
         if (!subject?.id) return;
         map[student.id][subject.id] = subjectTermEntry(
           subject, marks?.[student.id] ?? {}, entryTerm, passMark,
+          typeof activityFor === 'function'
+            ? activityFor(student.id, subject.id, entryTerm) ?? null
+            : null,
         );
       });
     });
     return map;
-  }, [safeStudents, config, marks, entryTerm, passMark]);
+  }, [safeStudents, config, marks, entryTerm, passMark, activityFor]);
 
   const goldenOf = (studentId) => {
     const subjects = Array.isArray(config?.subjects) ? config.subjects : [];
@@ -446,7 +415,8 @@ export default function SpreadsheetMarksGrid({
     const invalid = numeric !== null
       && (!Number.isFinite(numeric) || numeric < 0 || numeric > fieldLimit(field));
     // নিজের বিষয় নয় — এই ঘর লক থাকে (অ্যাডমিনের সব বিষয় খোলা)।
-    const cellDisabled = disabled || (typeof canEditSubject === 'function' && !canEditSubject(field.subjectId));
+    // শাখাও মেলে — অন্য শাখার একই বিষয়ে লেখা যাবে না।
+    const cellDisabled = disabled || (typeof canEditSubject === 'function' && !canEditSubject(field.subjectId, student?.section ?? null));
     // Proofing (error > combined-fail > single-component > golden) wins over the
     // section tint; the `mark-cell-invalid` class keeps the error focus ring too.
     const tone = cellDisabled ? '' : proofTone({

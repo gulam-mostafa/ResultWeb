@@ -21,6 +21,7 @@ const ROUTE_TITLES = Object.freeze({
   '/dashboard': 'ড্যাশবোর্ড',
   '/students': 'শিক্ষার্থী',
   '/results': 'রেজাল্ট',
+  '/student-activity': 'শিক্ষার্থীর অ্যাক্টিভিটি',
   '/attendance': 'উপস্থিতি',
   '/documents': 'ডকুমেন্টস',
   '/suggestions/manage': 'সাজেশন',

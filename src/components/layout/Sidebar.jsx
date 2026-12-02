@@ -8,6 +8,7 @@ import {
   FileText,
   GraduationCap,
   Lightbulb,
+  Activity,
   Settings,
   Building2,
   ShieldCheck,
@@ -53,6 +54,13 @@ const NAV_ITEMS = [
     // Same annual-promotion entry point as the Students page, opened straight from
     // the Results section (`/results?promote=1`).
     promotion: { to: '/results?promote=1', label: 'বার্ষিক শ্রেণি উত্তরণ' },
+  },
+  {
+    to: '/student-activity',
+    label: 'শিক্ষার্থীর অ্যাক্টিভিটি',
+    icon: Activity,
+    roles: ['super_admin', 'school_admin'],
+    hint: 'পারফরম্যান্স নম্বর — গাঠনিকে যোগ হয়',
   },
   {
     to: '/attendance',

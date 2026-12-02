@@ -6,6 +6,11 @@ import { normalizeRoll, planPromotionRolls } from '../../utils/rollAssignment.js
 import { cleanForCloud, safeRead, safeRemove, safeSubscribe, safeUpdate } from './dbFallback.js';
 import { normalizeAssignments } from './teacherAssignmentService.js';
 import {
+  activityTotalsByStudent,
+  appliedScalePercent,
+  normalizeActivities,
+} from './activityService.js';
+import {
   dbPaths,
   getSchoolBasePath,
   getSchoolIndexEntryPath,
@@ -423,19 +428,104 @@ const weightsForClass = (configTree, classId) => {
  * the source year (new admission, or a year with no marks entered) — such a
  * pupil keeps their current roll.
  */
-const combinedMeritOf = (resultsTree, sourceClassId, studentMasterId, configTree) => {
+/**
+ * এক (টার্ম, শ্রেণি, বিষয়)-এর প্রযোজ্য অ্যাক্টিভিটি পারসেন্ট (ম্যানুয়াল না
+ * থাকলে অটো — সর্বোচ্চ মোট পূর্ণমান ছাড়ালে সেই অনুপাতে)। `scaleCache` এক
+ * প্রমোশনে একবারই হিসাব করে রাখে, যাতে প্রতি শিক্ষার্থীতে আবার না গুনতে হয়।
+ */
+const activityScaleFor = (resultsTree, activityTree, configTree, sourceClassId, termId, subjectId, formativeFull, scaleCache) => {
+  const cacheKey = `${classKey(sourceClassId)}|${termId}|${subjectId}`;
+  if (scaleCache.has(cacheKey)) return scaleCache.get(cacheKey);
+  const config = asRecord(asRecord(configTree)?.[classKey(sourceClassId)]);
+  const manual = Number(asRecord(config.activityScale)?.[subjectId]?.[termId]);
+  const classNode = asRecord(resultsTree?.[classKey(sourceClassId)]);
+  const termNode = asRecord(classNode[termId === 'annual' ? 'final' : termId]);
+  const activities = normalizeActivities(
+    asRecord(asRecord(asRecord(activityTree)?.[termId])?.[classKey(sourceClassId)]?.[subjectId]),
+  );
+  const totalsByStudent = activityTotalsByStudent(activities);
+  const rawTotals = [];
+  Object.entries(termNode).forEach(([studentMasterId, row]) => {
+    const mark = asRecord(asRecord(asRecord(row).subjects)?.[subjectId]);
+    const f = Number(mark?.formative);
+    const summ = Number(mark?.summative);
+    const plain = Number(mark?.total);
+    if (!Number.isFinite(f) && !Number.isFinite(summ) && !Number.isFinite(plain)) return;
+    rawTotals.push((Number.isFinite(f) ? f : 0) + (totalsByStudent[studentMasterId] || 0));
+  });
+  const percent = appliedScalePercent({
+    formativeFull,
+    rawTotals,
+    manualPercent: Number.isFinite(manual) && manual > 0 ? manual : null,
+  });
+  scaleCache.set(cacheKey, percent);
+  return percent;
+};
+
+/**
+ * এক টার্মের মোট নম্বর — অ্যাক্টিভিটি থাকলে কার্যকর গাঠনিক (মূল গাঠনিক +
+ * অ্যাক্টিভিটি, পারসেন্টে স্কেল করে পূর্ণমানে আটকে) + সামষ্টিক দিয়ে আবার
+ * গোনা হয়; অ্যাক্টিভিটি না থাকলে সংরক্ষিত grandTotal-ই থাকে (আগের আচরণ)।
+ */
+const effectiveTermTotalOf = (row, studentMasterId, termId, sourceClassId, resultsTree, activityTree, configTree, scaleCache) => {
+  const record = asRecord(row);
+  const actNode = asRecord(asRecord(asRecord(activityTree)?.[termId])?.[classKey(sourceClassId)]);
+  if (!Object.keys(actNode).length) return termTotalOf(row);
+  const config = asRecord(asRecord(configTree)?.[classKey(sourceClassId)]);
+  const subjects = Array.isArray(config.subjects) ? config.subjects : [];
+  const subjectMap = new Map(subjects.map((subject) => [subject?.id, subject]));
+  const storedSubjects = asRecord(record.subjects);
+  if (!Object.keys(storedSubjects).length) return termTotalOf(row);
+  const totalsBySubject = {};
+  Object.entries(actNode).forEach(([subjectId, raw]) => {
+    totalsBySubject[subjectId] = activityTotalsByStudent(normalizeActivities(raw));
+  });
+  let sum = 0;
+  let hasMarks = false;
+  Object.entries(storedSubjects).forEach(([subjectId, mark]) => {
+    const m = asRecord(mark);
+    const total = Number(m?.total);
+    const f = Number(m?.formative);
+    const summ = Number(m?.summative);
+    if (!Number.isFinite(total) && !Number.isFinite(f) && !Number.isFinite(summ)) {
+      if (typeof mark === 'number' && Number.isFinite(mark)) { sum += mark; hasMarks = true; }
+      return;
+    }
+    hasMarks = true;
+    const subject = subjectMap.get(subjectId);
+    if (!subject?.split) {
+      sum += Number.isFinite(total) ? total : (Number.isFinite(f) ? f : 0) + (Number.isFinite(summ) ? summ : 0);
+      return;
+    }
+    const formativeFull = Number(subject.formativeFull) || 0;
+    const scale = activityScaleFor(resultsTree, activityTree, configTree, sourceClassId, termId, subjectId, formativeFull, scaleCache);
+    const rawFormative = Number.isFinite(f) ? f : 0;
+    const activityTotal = totalsBySubject[subjectId]?.[studentMasterId] ?? 0;
+    const scaled = (rawFormative + activityTotal) * (scale / 100);
+    const effective = formativeFull > 0 ? Math.min(scaled, formativeFull) : scaled;
+    sum += Math.round((effective + (Number.isFinite(summ) ? summ : 0)) * 100) / 100;
+  });
+  return { total: Math.round(sum * 100) / 100, hasMarks };
+};
+
+const combinedMeritOf = (resultsTree, sourceClassId, studentMasterId, configTree, activityTree = null, scaleCache = new Map()) => {
   if (!sourceClassId || !studentMasterId) return null;
   const classNode = asRecord(resultsTree?.[classKey(sourceClassId)]);
   const weights = weightsForClass(configTree, sourceClassId);
-  const t1 = termTotalOf(asRecord(classNode.term1)[studentMasterId]);
-  const t2 = termTotalOf(asRecord(classNode.term2)[studentMasterId]);
-  const ta = termTotalOf(asRecord(classNode.final ?? classNode.annual)[studentMasterId]);
+  const rowOf = (termNode) => asRecord(termNode)[studentMasterId];
+  const t1 = effectiveTermTotalOf(rowOf(classNode.term1), studentMasterId, 'term1', sourceClassId, resultsTree, activityTree, configTree, scaleCache);
+  const t2 = effectiveTermTotalOf(rowOf(classNode.term2), studentMasterId, 'term2', sourceClassId, resultsTree, activityTree, configTree, scaleCache);
+  const ta = effectiveTermTotalOf(rowOf(classNode.final ?? classNode.annual), studentMasterId, 'annual', sourceClassId, resultsTree, activityTree, configTree, scaleCache);
   if (!t1.hasMarks && !t2.hasMarks && !ta.hasMarks) return null;
   const total = Math.round(
     ((t1.total * weights.term1 + t2.total * weights.term2 + ta.total * weights.annual) / 100) * 100,
   ) / 100;
   return { total };
 };
+
+// Pure (tree-in, number-out) — exported for the logic test; the promotion flow
+// calls the same function with the live year node.
+export { combinedMeritOf, effectiveTermTotalOf };
 
 /**
  * Combined merit order — TOTAL MARKS of the previous year's annual result
@@ -490,14 +580,17 @@ export async function promoteStudentsToNextYear(location, currentYear, nextYear,
   await ensureSchoolYearBuckets(normalized, fromYear);
   await ensureSchoolYearBuckets(normalized, toYear);
 
-  const [studentsNode, resultsTree, masterMap, resultConfigTree] = await Promise.all([
+  const [studentsNode, resultsTree, masterMap, resultConfigTree, activityTree] = await Promise.all([
     safeRead(`${fromYearPath}/students`, {}),
     safeRead(`${fromYearPath}/results`, {}),
     safeRead(`${basePath}/studentMaster`, {}),
     // আগের সালের বার্ষিক ওজন (১৫/১৫/৭০ বা শিক্ষকের নিজের সেটিং) — মেধার
     // মোট নম্বরটা রেজাল্ট শিটের বার্ষিক ফলাফলের মতোই ওজনযুক্ত হয়।
     safeRead(`${fromYearPath}/meta/resultConfig`, {}),
+    // অ্যাক্টিভিটি নম্বর — মেধাক্রম মোডালের মতোই কার্যকর গাঠনিক দিয়ে গোনা হয়।
+    safeRead(`${fromYearPath}/activity`, {}),
   ]);
+  const activityScaleCache = new Map();
 
   // দেরিতে প্রমোশন: গন্তব্য সালে আগেই শিক্ষার্থী থাকতে পারে (নতুন ভর্তি, বা আগের
   // প্রমোশন)। গন্তব্যের রোস্টার এখানে পড়া হয়; নতুন রোলের হিসাব নিচে, রোল
@@ -631,14 +724,14 @@ export async function promoteStudentsToNextYear(location, currentYear, nextYear,
       existing.forEach((entry) => {
         const fromClass = entry.record?.promotedFromClass || entry.record?.previousClassId || '';
         const merit = String(entry.record?.promotedFromYear ?? '') === String(fromYear)
-          ? combinedMeritOf(resultsTree, fromClass, entry.studentMasterId, resultConfigTree)
+          ? combinedMeritOf(resultsTree, fromClass, entry.studentMasterId, resultConfigTree, activityTree, activityScaleCache)
           : null;
         if (merit) rankedExisting.push({ ...entry, sourceClassId: fromClass, merit });
         else fixedRolls.add(Number(entry.record?.roll) || 0);
       });
       const rankedBatch = bucket.map((entry) => ({
         ...entry,
-        merit: combinedMeritOf(resultsTree, entry.sourceClassId, entry.studentMasterId, resultConfigTree),
+        merit: combinedMeritOf(resultsTree, entry.sourceClassId, entry.studentMasterId, resultConfigTree, activityTree, activityScaleCache),
       }));
       const ranked = [...rankedExisting, ...rankedBatch].sort((a, b) => {
         if (a.merit && b.merit) return byCombinedMerit(a, b);
@@ -2097,9 +2190,12 @@ export async function transferAssignments(schoolId, fromUid, toUid, actor = null
   const toAssignments = normalizeAssignments(to.assignments);
   const merged = normalizeAssignments({
     ...toAssignments,
-    ...Object.fromEntries(Object.entries(fromAssignments).map(([classId, subjects]) => [
+    ...Object.fromEntries(Object.entries(fromAssignments).map(([classId, sections]) => [
       classId,
-      [...new Set([...(toAssignments[classId] ?? []), ...subjects])],
+      Object.fromEntries(Object.entries(sections).map(([sectionId, subjects]) => [
+        sectionId,
+        [...new Set([...(toAssignments[classId]?.[sectionId] ?? []), ...subjects])],
+      ])),
     ])),
   });
   const now = new Date().toISOString();

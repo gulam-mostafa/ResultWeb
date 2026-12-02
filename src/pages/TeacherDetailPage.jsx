@@ -40,6 +40,18 @@ const STATUS_TONE = {
 
 const EMPTY_PROFILE = { name: '', phone: '', designation: '', joiningDate: '', qualification: '', address: '' };
 
+/** বাড়ির কাজ দেওয়ার তারিখ — সবসময় আজকের তারিখ (ঢাকা), বাংলায়। */
+const formatHomeworkDate = (givenAt) => {
+  if (!givenAt) return '';
+  try {
+    return new Intl.DateTimeFormat('bn-BD', {
+      timeZone: 'Asia/Dhaka', day: 'numeric', month: 'long', year: 'numeric',
+    }).format(new Date(givenAt));
+  } catch {
+    return String(givenAt).slice(0, 10);
+  }
+};
+
 /**
  * শিক্ষকের বিস্তারিত — নামে ক্লিক করলে এখানে আসে।
  *
@@ -69,7 +81,7 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
     user, signInTeacher, applyToSchool,
     registerTeacher, refreshMembership, deleteOwnAccount,
   } = useAuth();
-  const { getStudentsOfClass, marks, setMark, getResultConfig, viewYear, schoolRef } = useSchoolData();
+  const { getStudentsOfClass, marks, setMark, getResultConfig, getSubjectEntry, viewYear, schoolRef } = useSchoolData();
 
   const schoolId = user?.schoolId || '';
   const isSelf = Boolean(memberId && user?.uid && memberId === user.uid);
@@ -593,6 +605,8 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
                     setMark={setMark}
                     config={entryConfig}
                     disabled={entryDisabled}
+                    getSubjectEntry={getSubjectEntry}
+                    canEditSubject={(subjectId, sectionId) => canTeacherEditSubject(permissionUser, entryClassId, subjectId, sectionId)}
                   />
                 ) : (
                   <p className="text-sm text-slate-500">এই শ্রেণিতে কোনো বিষয়ের দায়িত্ব নেই।</p>
@@ -666,7 +680,7 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
                             <div>
                               <p className="text-sm font-bold">{item.title}</p>
                               <p className="mt-0.5 text-xs text-slate-500">
-                                {subjectName}{item.givenBy?.name ? ` • দিয়েছেন: ${item.givenBy.name}` : ''}{item.dueDate ? ` • জমা: ${item.dueDate}` : ''}
+                                {subjectName}{item.givenBy?.name ? ` • দিয়েছেন: ${item.givenBy.name}` : ''}{formatHomeworkDate(item.givenAt) ? ` • দেওয়া: ${formatHomeworkDate(item.givenAt)}` : ''}{item.dueDate ? ` • জমা: ${item.dueDate}` : ''}
                               </p>
                             </div>
                             {canDelete ? (

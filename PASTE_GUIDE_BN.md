@@ -1,69 +1,77 @@
-# টিচার ম্যানেজমেন্ট — ফাইল বসানোর নির্দেশনা (ব্যাচ ১ + ব্যাচ ২ একসাথে)
+# Teacher Management — ব্যাচ ১ + ২ + ৩ (একসাথে)
 
-এই একটাই জিপে সব আছে — আগের teacher-mgmt.zip আর আলাদা করে বসাতে হবে না।
-সব ফাইল `D:\web site\ResultWeb` ফোল্ডারে বসাবেন। `src/` দিয়ে শুরু হওয়া
-পথ অনুযায়ী বসবে; `database.rules.json` যাবে প্রজেক্টের মূল ফোল্ডারে (src-এর বাইরে)।
+এই জিপে আগের দুই ব্যাচের সব ফাইল + নতুন ব্যাচ ৩ আছে। `teacher-mgmt-2.zip` এর বদলে এটাই বসান।
 
-## ব্যাচ ২-এ নতুন ফাইল — ১টি
+## নতুন ফাইল (৩টি — এগুলো তৈরি করতে হবে, শুধু ওভাররাইট নয়)
 
-- `src/services/database/accountDeletionService.js`
+| ফাইল | কাজ |
+|---|---|
+| `src/services/database/activityService.js` | শিক্ষার্থীর অ্যাক্টিভিটি — সেভ/ডিলিট/পারসেন্ট হিসাব |
+| `src/utils/markProofing.js` | রেজাল্টের রঙ (লাল/হলুদ/সবুজ) — গ্রিড আর প্রোফাইল ফর্ম দুই জায়গায় একই |
+| `src/pages/StudentActivityPage.jsx` | নতুন পেজ — শিক্ষার্থীর অ্যাক্টিভিটি |
 
-## ব্যাচ ২-এ বদলানো ফাইল — ৭টি (আগের ফাইলের জায়গায় বসবে)
+## ওভাররাইট করবেন (২৫টি)
 
-- `src/pages/TeacherDetailPage.jsx`
-- `src/context/AuthContext.jsx`
-- `src/services/database/centralSchoolStore.js`
-- `src/services/database/memberService.js`
-- `src/services/database/dbPaths.js`
-- `src/services/database/index.js`
-- `src/services/firebaseAuthService.js`
-- `database.rules.json` (প্রজেক্টের মূল ফোল্ডারে)
+`src/App.jsx`
+`src/components/layout/AppLayout.jsx`
+`src/components/layout/Sidebar.jsx`
+`src/components/onboarding/AuthHome.jsx`
+`src/components/results/SpreadsheetMarksGrid.jsx`
+`src/components/teachers/TeacherAssignmentsEditor.jsx`
+`src/components/teachers/TeacherSubjectMarksForm.jsx`
+`src/context/AuthContext.jsx`
+`src/context/SchoolDataContext.jsx`
+`src/hooks/useResults.js`
+`src/pages/AdminPanelPage.jsx`
+`src/pages/MyProfilePage.jsx`
+`src/pages/ResultsPage.jsx`
+`src/pages/TeacherDetailPage.jsx`
+`src/pages/TeacherManagementPage.jsx`
+`src/services/authService.js`
+`src/services/database/accountDeletionService.js`
+`src/services/database/centralSchoolStore.js`
+`src/services/database/dbPaths.js`
+`src/services/database/homeworkService.js`
+`src/services/database/index.js`
+`src/services/database/memberService.js`
+`src/services/database/teacherAssignmentService.js`
+`src/services/firebaseAuthService.js`
+`src/utils/resultEngine.js`
 
-## ব্যাচ ১-এর বাকি ফাইল — ১৬টি (এই জিপেই আছে, একইভাবে বসবে)
+আর `database.rules.json` — প্রজেক্টের রুটে (জিপের রুটে আছে)।
 
-- `src/App.jsx`
-- `src/components/layout/AppLayout.jsx`
-- `src/components/layout/Sidebar.jsx`
-- `src/components/onboarding/AuthHome.jsx`
-- `src/components/results/SpreadsheetMarksGrid.jsx`
-- `src/components/teachers/TeacherAssignmentsEditor.jsx`
-- `src/components/teachers/TeacherSubjectMarksForm.jsx`
-- `src/context/SchoolDataContext.jsx`
-- `src/hooks/useResults.js`
-- `src/pages/AdminPanelPage.jsx`
-- `src/pages/MyProfilePage.jsx`
-- `src/pages/ResultsPage.jsx`
-- `src/pages/TeacherManagementPage.jsx`
-- `src/services/authService.js`
-- `src/services/database/homeworkService.js`
-- `src/services/database/teacherAssignmentService.js`
+## বসানোর ধাপ
 
-মোট: ২৪টি src ফাইল + database.rules.json।
-
-## চালু করার ধাপ — ক্রমটি মানতে হবে
-
-প্রথমে ডাটাবেসের নিয়ম (না হলে ডিলিট ইউজারের সংরক্ষণাগার লেখা যাবে না):
+১. জিপ খুলে `src` ফোল্ডারের ভেতরের ফাইলগুলো আপনার `D:\web site\ResultWeb\src` ফোল্ডারে বসান। নতুন ৩টি ফাইলও ঠিক জায়গায় তৈরি হবে — উপরের তালিকা দেখে নিন।
+২. `database.rules.json` রুটে বসান।
+৩. প্রথমে ডাটাবেসের নিয়ম ডিপ্লয় করুন (ব্যাচ ২-এর `deletedUsers` এর জন্য এটা লাগবেই):
 
 ```
 firebase deploy --only database
 ```
 
-তারপর বিল্ড ও হোস্টিং:
+৪. তারপর বিল্ড আর হোস্টিং ডিপ্লয়:
 
 ```
 npm run build
 firebase deploy --only hosting
 ```
 
-তারপর ব্রাউজারে হার্ড রিফ্রেশ (Ctrl + Shift + R)।
+৫. ব্রাউজারে হার্ড রিফ্রেশ করুন (Ctrl + Shift + R)।
 
-## যা যা পরীক্ষা করবেন (ব্যাচ ২)
+## ব্যাচ ৩-এ যা যা আছে
 
-1. অন্যের প্রোফাইলে গিয়ে দেখুন — এডিট বাটন, দায়িত্ব সেট, এন্ট্রির ঘর, বাড়ির
-   কাজ দেওয়া — কিছুই করা যায় না; শুধু পড়া যায়।
-2. নিজের প্রোফাইলে "দায়িত্ব সেট করুন" বাটনে ক্লিক করলে পপআপ আসে কি না।
-3. বদলির আবেদন করার পর "আবেদন বাতিল করুন" বাটন আসে কি না।
-4. বদলির ফর্মে "এই বিদ্যালয়েও থাকতে চাই" টিক আছে কি না; টিক তুললে
-   সতর্কতা আসে কি না।
-5. "অ্যাকাউন্ট ডিলিট করুন" অংশে দায়িত্ব হস্তান্তর, পাসওয়ার্ড, ডিলিট
-   বাটন আসে কি না (আসল অ্যাকাউন্ট দিয়ে পরীক্ষা করবেন না — ডিলিট স্থায়ী)।
+- **শিক্ষার্থীর অ্যাক্টিভিটি** — সাইডবারে নতুন অপশন। টার্ম, শ্রেণি, শাখা, বিষয় বেছে নিলে ওই শ্রেণির শিক্ষার্থীরা আসে। উপরে একটা নম্বর দিলে সবার ঘরে বসে যায় (১, ২, -১, -২, ০.৫, -০.৫ — যেকোনো সংখ্যা চলে), আলাদা করে কমানো-বাড়ানো যায়। নিচে বেছে বেছে শিক্ষার্থীতে ক্লিক করলে তারা উপরে দেখায়, একটা নম্বর দিলে সবার গাঠনিকে যোগ হয় (ডিফল্ট ১)। প্রতিটা অ্যাক্টিভিটির নাম থাকে (যেমন বাড়ির কাজ, পড়া শেখা) — নামটা রেজাল্টে দেখায় না, শুধু এই পেজে থাকে।
+- **পারসেন্ট** — গাঠনিকের পূর্ণমান ৩০। কোনো শিক্ষার্থীর মোট ৩০ ছাড়িয়ে গেলে সারা ক্লাসের নম্বর পারসেন্টে কমে ৩০-এ আনা হয় (পেজের উপরে লেখা থাকে কত পারসেন্ট কমলো)। শিক্ষক চাইলে নিজে পারসেন্ট সেট করতে পারেন (১–২০০%) — কমাতেও পারেন, বাড়াতেও পারেন। পারসেন্ট না সেট করলে অটো চলে।
+- **দায়িত্ব এখন শ্রেণি → শাখা → বিষয়** — একই শিক্ষক ৫ম-ক এর বাংলা আর ৫ম-খ এর বাংলা আলাদা আলাদা নিতে পারেন। আগের দায়িত্ব (শুধু শ্রেণি+বিষয়) নিজে থেকেই "সব শাখা" হয়ে যাবে — কিছু হারাবে না।
+- **অ্যারো কি** — মূল রেজাল্ট গ্রিডে আগেই ছিল। এখন প্রোফাইলের রেজাল্ট ফর্ম আর অ্যাক্টিভিটি পেজের ঘরগুলোতেও আপ/ডাউন/লেফট/রাইট চলে।
+- **প্রোফাইলের ফর্মে রেজাল্টের প্রুফিং** — ভুল নম্বর (সীমার বেশি) লাল, ৩৩%-এর কম কম্পোনেন্ট হলুদ, মোট ৩৩%-এর কম হলে হালকা লাল — মূল গ্রিডের মতোই। অ্যাক্টিভিটির নম্বরসহ মোট দেখায়, পাশে (+২) / (-১) লেখা থাকে।
+- **বাড়ির কাজের তারিখ** — দেওয়ার তারিখ (আজকের তারিখ) এখন প্রোফাইলে দেখায়। তারিখটা আগে থেকেই আজকের তারিখ হিসেবে জমা হতো।
+- **ইমেইল** — প্রোফাইলে ইমেইল এডিট করা যায় না — এটা আগেই এমন ছিল, তাই কোড বদলাতে হয়নি।
+- **প্রমোশনের মেধাক্রম** — বার্ষিক প্রমোশনের রোল এখন অ্যাক্টিভিটির নম্বরসহ হিসাব হয় (আগে শুধু মূল নম্বর দেখতো)।
+
+## জানা সীমা (এই ব্যাচে ইচ্ছে করেই বদলানো হয়নি)
+
+- একই বছরের ভেতরে শ্রেণি বদলের (in-year) প্রমোশন এখনো আগের মতো সংরক্ষিত মেধাক্রম দেখে — অ্যাক্টিভিটির নম্বর সেখানে ধরা হয় না। শুধু বার্ষিক প্রমোশন অ্যাক্টিভিটিসহ হিসাব করে।
+- এক্সেল ডাউনলোড/প্রিভিউতে শুধু মূল নম্বর থাকে — অ্যাক্টিভিটির নম্বর সেখানে যোগ হয় না, যাতে আপলোডে দুইবার যোগ না হয়।
+- শিক্ষার্থীর প্রোফাইলে বাড়ির কাজ তারিখ অনুযায়ী দেখানো — এটা পরের কাজ, ডাটায় তারিখ জমা হচ্ছে।

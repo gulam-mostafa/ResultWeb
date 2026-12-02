@@ -59,8 +59,13 @@ export const entryValue = (studentMarks, fieldKey, termId) => cell(studentMarks,
  *
  * `passMark` is expressed out of 100 (the board's convention) and scaled to the
  * subject's own full marks, so a custom ৭০-mark subject still uses the same 33% bar.
+ *
+ * `activity` (optional) — `{ total, scalePercent }` for this pupil + subject +
+ * term (শিক্ষার্থীর অ্যাক্টিভিটি নম্বর): it is added to the গাঠনিক, scaled by the
+ * class percent and capped at the গাঠনিক full mark — but ONLY when the subject
+ * already has a real mark. An activity alone never makes a pupil "evaluated".
  */
-export function subjectTermEntry(subject, studentMarks, termId, passMark = PASS_MARK) {
+export function subjectTermEntry(subject, studentMarks, termId, passMark = PASS_MARK, activity = null) {
   const fullMarks = Number(subject?.fullMarks) || 100;
   const formative = subject?.split ? cell(studentMarks, entryFieldKey(subject.id, 'formative'), termId) : null;
   const summative = subject?.split ? cell(studentMarks, entryFieldKey(subject.id, 'summative'), termId) : null;
@@ -68,9 +73,18 @@ export function subjectTermEntry(subject, studentMarks, termId, passMark = PASS_
 
   let total = 0;
   let hasAnyMark = false;
+  let effectiveFormative = formative;
+  let activityTotal = 0;
+  let activityScalePercent = 100;
   if (subject?.split) {
     if (formative !== null || summative !== null) {
-      total = round2((formative ?? 0) + (summative ?? 0));
+      activityTotal = Number(activity?.total) || 0;
+      const scale = Number(activity?.scalePercent);
+      activityScalePercent = Number.isFinite(scale) && scale > 0 ? scale : 100;
+      const formativeFull = Number(subject.formativeFull) || 0;
+      const scaled = ((formative ?? 0) + activityTotal) * (activityScalePercent / 100);
+      effectiveFormative = formativeFull > 0 ? round2(Math.min(scaled, formativeFull)) : round2(scaled);
+      total = round2((effectiveFormative ?? 0) + (summative ?? 0));
       hasAnyMark = true;
     } else if (plain !== null) {
       total = round2(plain);
@@ -84,7 +98,10 @@ export function subjectTermEntry(subject, studentMarks, termId, passMark = PASS_
   const percent = hasAnyMark && fullMarks > 0 ? round2((total / fullMarks) * 100) : 0;
   const gradeInfo = gradeOfPercent(hasAnyMark ? percent : null);
   return {
-    formative,
+    formative: effectiveFormative,
+    formativeRaw: formative,
+    activityTotal,
+    activityScalePercent,
     summative,
     total: hasAnyMark ? total : 0,
     hasAnyMark,
@@ -152,11 +169,11 @@ function assembleStudentResult({ subjects, term, goldenMark = 80, blankCountsAsZ
  * The shape matches what the result modal, the marksheet and the promotion modal
  * already consume: `result.subjects[i].mark / .total / .grade`.
  */
-export function computeTermResultForConfig(studentMarks = {}, config, termId) {
+export function computeTermResultForConfig(studentMarks = {}, config, termId, activityBySubject = null) {
   const safeConfig = normalizeResultConfig(config, config?.classId);
   const passMark = safeConfig.passMark;
   const subjects = safeConfig.subjects.map((subject) => {
-    const entry = subjectTermEntry(subject, studentMarks, termId, passMark);
+    const entry = subjectTermEntry(subject, studentMarks, termId, passMark, activityBySubject?.[subject.id] ?? null);
     return {
       id: subject.id,
       name: subject.name,
@@ -167,6 +184,9 @@ export function computeTermResultForConfig(studentMarks = {}, config, termId) {
       formativeFull: subject.formativeFull,
       summativeFull: subject.summativeFull,
       formative: entry.formative,
+      formativeRaw: entry.formativeRaw,
+      activityTotal: entry.activityTotal,
+      activityScalePercent: entry.activityScalePercent,
       summative: entry.summative,
       mark: entry.hasAnyMark ? entry.total : null,
       total: entry.hasAnyMark ? entry.total : null,
@@ -197,14 +217,17 @@ export function computeTermResultForConfig(studentMarks = {}, config, termId) {
  * whether all three terms were entered, which is what the UI uses to show
  * "সব প্রান্তিকের নম্বর দেওয়া হয়নি" instead of a harsh F.
  */
-export function computeConsolidatedResult(studentMarks = {}, config) {
+export function computeConsolidatedResult(studentMarks = {}, config, activityBySubjectTerm = null) {
   const safeConfig = normalizeResultConfig(config, config?.classId);
   const weights = normalizedWeightPercent(safeConfig.weights);
   const passMark = safeConfig.passMark;
 
   const subjects = safeConfig.subjects.map((subject) => {
     const contributions = RESULT_TERM_IDS.map((termId) => {
-      const entry = subjectTermEntry(subject, studentMarks, termId, passMark);
+      const entry = subjectTermEntry(
+        subject, studentMarks, termId, passMark,
+        activityBySubjectTerm?.[subject.id]?.[termId] ?? null,
+      );
       return { termId, entry, weight: weights[termId] ?? 0 };
     });
     const hasAnyMark = contributions.some((item) => item.entry.hasAnyMark);
@@ -237,6 +260,7 @@ export function computeConsolidatedResult(studentMarks = {}, config) {
       percent,
       scoredPercent,
       availableWeight,
+      activityTotal: contributions.reduce((sum, item) => sum + (item.entry.activityTotal || 0), 0),
       grade: hasAnyMark ? gradeInfo.grade : '—',
       point: hasAnyMark ? gradeInfo.point : 0,
       gradeLabel: gradeInfo.label,

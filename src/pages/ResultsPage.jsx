@@ -62,6 +62,7 @@ export default function ResultsPage() {
     getStudentResult,
     getTermResult,
     getTabResult,
+    getActivityEntry,
     setMark,
     applyImportedMarks,
     getRemark,
@@ -746,7 +747,8 @@ export default function ResultsPage() {
             onEntry={setMark}
             setMark={setMark}
             canEdit={!isConsolidated && canEditMarks && !isReadOnly && !isClassLocked(classId)}
-            canEditSubject={(subjectId) => canTeacherEditSubject(user, classId, subjectId)}
+            canEditSubject={(subjectId, sectionId) => canTeacherEditSubject(user, classId, subjectId, sectionId)}
+            activityFor={(studentId, subjectId, termId) => getActivityEntry(studentId, classId, subjectId, termId)}
             onShowStudent={setProfileTarget}
             onShowRemark={setRemarkTarget}
             onShowResult={setResultTarget}

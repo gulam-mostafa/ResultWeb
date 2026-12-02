@@ -395,6 +395,13 @@ export const dbPaths = Object.freeze({
   yearHomeworkClass: (reference, year, classId) => `${sessionOrLegacy(reference, year)}/homework/${segment(classId)}`,
   yearHomeworkEntry: (reference, year, classId, homeworkId) =>
     `${sessionOrLegacy(reference, year)}/homework/${segment(classId)}/${segment(homeworkId)}`,
+  /** শিক্ষার্থীর অ্যাক্টিভিটি — `sessions/{year}/activity/{termId}/{classKey}/{subjectId}/{activityId}`। */
+  yearActivity: (reference, year) => `${sessionOrLegacy(reference, year)}/activity`,
+  yearActivityTerm: (reference, year, termId) => `${sessionOrLegacy(reference, year)}/activity/${segment(termId)}`,
+  yearActivitySubject: (reference, year, termId, classKey, subjectId) =>
+    `${sessionOrLegacy(reference, year)}/activity/${segment(termId)}/${segment(classKey)}/${segment(subjectId)}`,
+  yearActivityEntry: (reference, year, termId, classKey, subjectId, activityId) =>
+    `${sessionOrLegacy(reference, year)}/activity/${segment(termId)}/${segment(classKey)}/${segment(subjectId)}/${segment(activityId)}`,
   /**
    * `…/sessions/{year}/meta` — the year's own metadata (session stamp, promotion
    * log and the শাখা registry every teacher reads).
