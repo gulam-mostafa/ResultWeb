@@ -460,7 +460,13 @@ export default function Topbar({ onMenuClick, title, subtitle }) {
           ) : null}
         </div>
 
-        <div className="flex items-center gap-2 border-l border-slate-200 pl-2 sm:pl-3">
+        {/* ডান কোনার নাম + গোলো — ক্লিক করলে ড্যাশবোর্ডে যায়। */}
+        <Link
+          to="/dashboard"
+          title="ড্যাশবোর্ড"
+          aria-label="ড্যাশবোর্ড"
+          className="flex items-center gap-2 rounded-lg border-l border-slate-200 pl-2 transition hover:opacity-80 sm:pl-3"
+        >
           <div className="hidden text-right sm:block">
             <p className="max-w-[10rem] truncate text-xs font-bold text-slate-900">
               {user?.name ?? 'অতিথি'}
@@ -470,7 +476,7 @@ export default function Topbar({ onMenuClick, title, subtitle }) {
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-700 text-sm font-bold text-white">
             {user?.avatarInitial ?? user?.name?.slice(0, 1) ?? 'শ'}
           </span>
-        </div>
+        </Link>
       </div>
 
       <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-2 md:hidden">

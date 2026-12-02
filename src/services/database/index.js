@@ -7,6 +7,7 @@ export * from './studentService.js';
 export * from './resultService.js';
 export * from './resultConfigService.js';
 export * from './attendanceService.js';
+export * from './suggestionService.js';
 export * from './userAndVisitorService.js';
 export * from './datasetService.js';
 /**

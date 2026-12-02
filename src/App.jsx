@@ -45,12 +45,15 @@ import PendingApprovalPage from './pages/PendingApprovalPage.jsx';
 import SchoolProfilePage from './pages/SchoolProfilePage.jsx';
 import TeacherManagementPage from './pages/TeacherManagementPage.jsx';
 import VerifyResultPage from './pages/VerifyResultPage.jsx';
+import SuggestionsPage from './pages/SuggestionsPage.jsx';
 
 export default function App() {
   return <Routes>
     <Route path="/" element={<AuthHome />} />
     {/* Public, zero-login marksheet verification reached by scanning a QR code. */}
     <Route path="/verify" element={<VerifyResultPage />} />
+    {/* Public, zero-login 5th-class suggestions — global, plus ?school= for one school's own. */}
+    <Route path="/suggestions" element={<SuggestionsPage />} />
     <Route path="/pending-approval" element={<ProtectedRoute><PendingApprovalPage /></ProtectedRoute>} />
     <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
       <Route path="/dashboard" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><Dashboard /></ProtectedRoute>} />
@@ -58,6 +61,7 @@ export default function App() {
       <Route path="/results" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><ResultsPage /></ProtectedRoute>} />
       <Route path="/attendance" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><AttendancePage /></ProtectedRoute>} />
       <Route path="/documents" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><DocumentsPage /></ProtectedRoute>} />
+      <Route path="/suggestions/manage" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><SuggestionsPage manage /></ProtectedRoute>} />
       <Route path="/my-result" element={<ProtectedRoute allowedRoles={['student']}><MyResultPage /></ProtectedRoute>} />
       <Route path="/school-profile" element={<ProtectedRoute allowedRoles={['school_admin']}><SchoolProfilePage /></ProtectedRoute>} />
       <Route path="/teacher-management" element={<ProtectedRoute allowedRoles={['school_admin']}><TeacherManagementPage /></ProtectedRoute>} />

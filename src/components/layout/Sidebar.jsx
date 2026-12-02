@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
   Users,
@@ -7,6 +7,7 @@ import {
   CalendarCheck,
   FileText,
   GraduationCap,
+  Lightbulb,
   Settings,
   Building2,
   ShieldCheck,
@@ -65,6 +66,13 @@ const NAV_ITEMS = [
     icon: FileText,
     roles: ['super_admin', 'school_admin'],
     hint: 'মার্কশিট ও সনদ',
+  },
+  {
+    to: '/suggestions/manage',
+    label: 'সাজেশন',
+    icon: Lightbulb,
+    roles: ['super_admin', 'school_admin'],
+    hint: '৫ম শ্রেণির সাজেশন',
   },
   {
     to: '/my-result',
@@ -170,19 +178,27 @@ export default function Sidebar({ mobileOpen = false, onNavigate }) {
           mobileOpen ? 'translate-x-0 shadow-float' : '-translate-x-full',
         )}
       >
-        {/* Brand */}
+        {/* Brand — ক্লিক করলে ড্যাশবোর্ডে যায়। */}
         <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-4">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-700 to-brand-900 text-lg font-extrabold text-white shadow-sm">
-            {schoolLogoText(schoolProfile)}
-          </div>
-          <div className={clsx('min-w-0', collapsed && 'lg:hidden')}>
-            <p className="truncate text-sm font-extrabold leading-tight text-slate-900">
-              {schoolDisplayName(schoolProfile)}
-            </p>
-            <p className="mt-0.5 truncate text-[11px] text-slate-500">
-              {locationSubtitle(schoolProfile) || 'বিদ্যালয় কর্মস্থল'}
-            </p>
-          </div>
+          <Link
+            to="/dashboard"
+            onClick={onNavigate}
+            title="ড্যাশবোর্ড"
+            aria-label="ড্যাশবোর্ড"
+            className="flex min-w-0 flex-1 items-center gap-3 rounded-lg"
+          >
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-700 to-brand-900 text-lg font-extrabold text-white shadow-sm">
+              {schoolLogoText(schoolProfile)}
+            </div>
+            <div className={clsx('min-w-0', collapsed && 'lg:hidden')}>
+              <p className="truncate text-sm font-extrabold leading-tight text-slate-900">
+                {schoolDisplayName(schoolProfile)}
+              </p>
+              <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                {locationSubtitle(schoolProfile) || 'বিদ্যালয় কর্মস্থল'}
+              </p>
+            </div>
+          </Link>
           {/* সাইডবার খোলা/বন্ধ বোতাম — শুধু ডেস্কটপে; মোবাইলে ড্রয়ার টপবার দিয়ে খোলে/বন্ধ হয়। */}
           <button
             type="button"

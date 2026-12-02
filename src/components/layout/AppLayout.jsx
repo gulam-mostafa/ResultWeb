@@ -23,6 +23,7 @@ const ROUTE_TITLES = Object.freeze({
   '/results': 'রেজাল্ট',
   '/attendance': 'উপস্থিতি',
   '/documents': 'ডকুমেন্টস',
+  '/suggestions/manage': 'সাজেশন',
   '/my-result': 'আমার ফলাফল',
   '/schools': 'স্কুল ডিরেক্টরি',
   '/school-profile': 'বিদ্যালয় প্রোফাইল',

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bar } from 'react-chartjs-2';
 import { useSchoolData } from '../context/SchoolDataContext.jsx';
@@ -6,12 +7,22 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { toBanglaNumber } from '../utils/banglaNumberFormatter.js';
 import { academicYearOf, addressLine, schoolDisplayName } from '../utils/schoolProfile.js';
 import { Card, CardHeader, StatCard, Badge } from '../components/ui/Primitives.jsx';
-import { Users, School, GraduationCap, FileText, ArrowRight } from 'lucide-react';
+import { SUGGESTION_CLASS_ID, SUGGESTION_SUBJECTS, subscribeGlobalSuggestions, subscribeSchoolSuggestions } from '../services/database/suggestionService.js';
+import { Users, School, GraduationCap, FileText, Lightbulb, ArrowRight } from 'lucide-react';
 
 export default function Dashboard() {
   const { summary, getClassAnalytics, getResultConfig, schoolProfile, viewYear, januaryWarning, autoPromotionNotice, isReadOnly } = useSchoolData();
   const { user, canManageStudents } = useAuth();
   const analytics = getClassAnalytics('c5');
+  // ৫ম শ্রেণির সাজেশনের সংখ্যা (গ্লোবাল + এই বিদ্যালয়ের) — কার্ডে দেখানোর জন্য।
+  const [suggestionCounts, setSuggestionCounts] = useState({ global: {}, school: {} });
+  useEffect(() => subscribeGlobalSuggestions(SUGGESTION_CLASS_ID, (data) =>
+    setSuggestionCounts((current) => ({ ...current, global: data || {} }))), []);
+  useEffect(() => {
+    if (!user?.schoolId) return undefined;
+    return subscribeSchoolSuggestions(user.schoolId, SUGGESTION_CLASS_ID, (data) =>
+      setSuggestionCounts((current) => ({ ...current, school: data || {} })));
+  }, [user?.schoolId]);
   // Subject labels/colours come from this school's own class configuration, so a
   // customised subject list is reflected on the dashboard too.
   const subjects = getResultConfig?.('c5')?.subjects ?? [];
@@ -67,6 +78,36 @@ export default function Dashboard() {
         </div>
       </Card>
     </div>
+    <Card className="mt-5">
+      <CardHeader
+        title="৫ম শ্রেণির সাজেশন"
+        subtitle="গ্লোবাল + এই বিদ্যালয়ের — লগইন ছাড়াই সবাই পড়তে পারে"
+        action={(
+          <Link to="/suggestions/manage" className="inline-flex items-center gap-1 text-xs font-bold text-brand-700 hover:underline">
+            সাজেশন পরিচালনা <ArrowRight size={12} />
+          </Link>
+        )}
+      />
+      <div className="flex flex-wrap gap-2 p-4 pt-0">
+        {SUGGESTION_SUBJECTS.map((subject) => {
+          const globalCount = (suggestionCounts.global?.[subject.id] || []).length;
+          const schoolCount = (suggestionCounts.school?.[subject.id] || []).length;
+          return (
+            <span
+              key={subject.id}
+              title={`গ্লোবাল ${toBanglaNumber(globalCount)}টি · এই বিদ্যালয়ের ${toBanglaNumber(schoolCount)}টি`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: subject.color || '#64748b' }} aria-hidden="true" />
+              {subject.name} · {toBanglaNumber(globalCount + schoolCount)}
+            </span>
+          );
+        })}
+        <Link to="/suggestions" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-3 py-1.5 text-xs font-bold text-brand-700 transition hover:bg-brand-100 dark:bg-brand-900/30">
+          <Lightbulb size={13} /> পাবলিক পেজ দেখুন
+        </Link>
+      </div>
+    </Card>
     <Card className="mt-5">
       <CardHeader title="আপনার ভূমিকা" subtitle={user?.isFounder ? 'প্রতিষ্ঠাতা অ্যাডমিন' : user?.canApprove ? 'অনুমোদনকারী শিক্ষক' : 'শিক্ষক'} />
       <p className="p-4 pt-0 text-sm leading-relaxed text-slate-600 dark:text-slate-300">

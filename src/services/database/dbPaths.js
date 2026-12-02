@@ -241,6 +241,10 @@ const sessionRoot = (schoolId, year) => `${legacyRoot(schoolId)}/sessions/${segm
  * # 3. Lookups
  * users/{uid}         = { schoolId, divisionId, districtId, upazilaId, role, name }
  * schoolLocator/{id}  = { schoolId, divisionId, districtId, upazilaId }
+ *
+ * # 4. Public suggestions (text-only — no PDF)
+ * suggestions/global/class-5/{subjectId}/{suggestionId}
+ * suggestions/schools/{schoolId}/class-5/{subjectId}/{suggestionId}
  * ```
  *
  * The helpers degrade to the legacy flat workspace (`schoolData/{schoolId}/…`)
@@ -252,6 +256,29 @@ const sessionRoot = (schoolId, year) => `${legacyRoot(schoolId)}/sessions/${segm
 export const dbPaths = Object.freeze({
   visitors: () => 'visitors',
   visitor: (visitorId) => `visitors/${segment(visitorId)}`,
+
+  /* ---------------- Public suggestions (text-only) ---------------- */
+  /** `suggestions/global` — গ্লোবাল সাজেশন, সব স্কুলে যায়। */
+  suggestionsGlobal: () => 'suggestions/global',
+  /** `suggestions/global/{classId}` — এক শ্রেণির গ্লোবাল সাজেশন (৫ম শ্রেণি)। */
+  suggestionsGlobalClass: (classId) => `suggestions/global/${segment(classId)}`,
+  /** `suggestions/global/{classId}/{subjectId}` — এক বিষয়ের গ্লোবাল সাজেশন। */
+  suggestionsGlobalSubject: (classId, subjectId) =>
+    `suggestions/global/${segment(classId)}/${segment(subjectId)}`,
+  /** একটা গ্লোবাল সাজেশন। */
+  suggestionsGlobalEntry: (classId, subjectId, suggestionId) =>
+    `suggestions/global/${segment(classId)}/${segment(subjectId)}/${segment(suggestionId)}`,
+  /** `suggestions/schools/{schoolId}` — এক বিদ্যালয়ের নিজের সাজেশন। */
+  suggestionsSchool: (schoolId) => `suggestions/schools/${segment(schoolId)}`,
+  /** `suggestions/schools/{schoolId}/{classId}` */
+  suggestionsSchoolClass: (schoolId, classId) =>
+    `suggestions/schools/${segment(schoolId)}/${segment(classId)}`,
+  /** `suggestions/schools/{schoolId}/{classId}/{subjectId}` */
+  suggestionsSchoolSubject: (schoolId, classId, subjectId) =>
+    `suggestions/schools/${segment(schoolId)}/${segment(classId)}/${segment(subjectId)}`,
+  /** একটা বিদ্যালয়ের একটা সাজেশন। */
+  suggestionsSchoolEntry: (schoolId, classId, subjectId, suggestionId) =>
+    `suggestions/schools/${segment(schoolId)}/${segment(classId)}/${segment(subjectId)}/${segment(suggestionId)}`,
 
   /* ---------------- Hierarchical school directory ---------------- */
   /** Full tenant tree root: `divisions/…/upazilas/…/schools/{schoolId}`. */

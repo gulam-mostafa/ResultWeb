@@ -53,6 +53,31 @@
       }
     },
 
+    "suggestions": {
+      ".read": true,
+      "global": {
+        "$classId": {
+          "$subjectId": {
+            "$suggestionId": {
+              ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('role').val() === 'school_admin')",
+              ".validate": "newData.hasChildren(['title', 'body'])"
+            }
+          }
+        }
+      },
+      "schools": {
+        "$schoolId": {
+          "$classId": {
+            "$subjectId": {
+              "$suggestionId": {
+                ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schoolId').val() === $schoolId)",
+                ".validate": "newData.hasChildren(['title', 'body'])"
+              }
+            }
+          }
+        }
+      }
+    },
     "divisions": {
       "$divisionId": {
         "districts": {
