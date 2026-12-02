@@ -229,8 +229,11 @@ export function AuthProvider({ children }) {
       // rights to any signed-in stranger.
       if (!member || member.isDeleted === true) {
         setStatus('error');
+        // এই Firebase অ্যাকাউন্টের এই বিদ্যালয়ে কোনো সদস্য-রেকর্ড নেই — লগইন
+        // ফর্ম এখান থেকে "আবেদন করুন" দিতে পারে (নতুন অ্যাকাউন্ট ছাড়াই)।
         return {
           ok: false,
+          canApply: true,
           message: 'এই বিদ্যালয়ে আপনার শিক্ষক অ্যাকাউন্ট পাওয়া যায়নি। প্রতিষ্ঠাতা অ্যাডমিনের কাছে অনুমোদনের আবেদন করুন।',
         };
       }
@@ -264,6 +267,67 @@ export function AuthProvider({ children }) {
       return { ok: false, message: 'লগইন সম্পন্ন করা যায়নি; আবার চেষ্টা করুন।' };
     }
   }, []);
+
+  /**
+   * একই Firebase অ্যাকাউন্ট দিয়ে অন্য বিদ্যালয়ে আবেদন (বদলি / দ্বিতীয় বিদ্যালয়)।
+   *
+   * নতুন Firebase অ্যাকাউন্ট খোলা হয় না — একই uid দিয়ে ওই বিদ্যালয়ে একটি
+   * pending সদস্য-রেকর্ড তৈরি হয়; ওই বিদ্যালয়ের অ্যাডমিন অনুমোদন দিলেই
+   * শিক্ষক সেখানে ঢুকতে পারেন। সরানো (soft-deleted) শিক্ষক আবার আবেদন
+   * করলেও একই পথে নতুন pending রেকর্ড তৈরি হয়।
+   */
+  const applyToSchool = useCallback(async ({ school, uid, email, name, designation, phone, switchSession = true }) => {
+    if (!school?.id || !uid) return { ok: false, message: 'বিদ্যালয় ও অ্যাকাউন্ট তথ্য প্রয়োজন।' };
+    setStatus('authenticating');
+    setError(null);
+    try {
+      const existing = await readMember(school.id, uid);
+      if (existing && existing.isDeleted !== true && existing.status === MEMBER_STATUS.APPROVED) {
+        // এই বিদ্যালয়ের অনুমোদিত সদস্য হয়েই আছেন — সরাসরি ঢুকিয়ে দিন।
+        return signInTeacher({ school, uid, email });
+      }
+      if (existing && existing.isDeleted !== true && existing.status === MEMBER_STATUS.REJECTED) {
+        setStatus('error');
+        return { ok: false, message: 'আপনার আবেদন বাতিল করা হয়েছে — প্রতিষ্ঠানের সঙ্গে যোগাযোগ করুন।' };
+      }
+      const result = await registerMember(
+        school.id,
+        {
+          uid, name: String(name ?? '').trim() || 'শিক্ষক',
+          designation: designation || 'সহকারী শিক্ষক',
+          email: email || '', phone: phone || '',
+          schoolId: school.id, schoolName: school.name || '',
+          divisionId: school.divisionId || '', districtId: school.districtId || '',
+          upazilaId: school.upazilaId || '',
+        },
+        { founder: false },
+      );
+      if (!result?.member) throw new Error('membership registration failed');
+      const member = result.member;
+      // অ্যাপের ভেতর থেকে বদলির আবেদন (switchSession: false) — বর্তমান
+      // বিদ্যালয়ের সেশনেই থাকবে; শুধু আবেদনটি জমা হবে। লগইন পাতা থেকে
+      // আবেদন করলে (switchSession: true) নতুন সেশন নিয়ে pending পাতায় যাবে।
+      if (switchSession === false) return { ok: true, member, redirectTo: null };
+      const profile = await readSchoolProfile(school.id);
+      const next = createSession(ROLES.SCHOOL_ADMIN, {
+        ...member, uid, id: uid, email: email || member.email || '',
+        role: ROLES.SCHOOL_ADMIN, schoolId: school.id,
+        schoolName: profile?.name || school.name || '',
+        divisionId: profile?.divisionId || school.divisionId || '',
+        districtId: profile?.districtId || school.districtId || '',
+        upazilaId: profile?.upazilaId || school.upazilaId || '',
+      });
+      next.school = profile;
+      writeCache(STORAGE_KEYS.MEMBERSHIP, { schoolId: school.id, uid, member });
+      const stamped = stampSession(next);
+      setSession(stamped);
+      setStatus('authenticated');
+      return { ok: true, session: stamped, redirectTo: '/pending-approval' };
+    } catch {
+      setStatus('error');
+      return { ok: false, message: 'আবেদন সম্পন্ন করা যায়নি; আবার চেষ্টা করুন।' };
+    }
+  }, [signInTeacher]);
 
   /**
    * Teacher / founder sign-up.
@@ -424,10 +488,12 @@ export function AuthProvider({ children }) {
       isSuperAdmin: role === ROLES.SUPER_ADMIN, isSchoolAdmin: role === ROLES.SCHOOL_ADMIN,
       isStudent: role === ROLES.STUDENT, isApprovedTeacher,
       canApproveTeachers: Boolean(role === ROLES.SCHOOL_ADMIN && currentUser?.status === MEMBER_STATUS.APPROVED && (currentUser?.isFounder || currentUser?.canApprove || currentUser?.isAdmin)),
+      // অ্যাডমিন প্যানেল (সিস্টেম কন্ট্রোলার) — শুধু সুপার অ্যাডমিন ও প্রতিষ্ঠাতা অ্যাডমিন।
+      canAccessAdminPanel: Boolean(role === ROLES.SUPER_ADMIN || (role === ROLES.SCHOOL_ADMIN && currentUser?.isFounder)),
       canManageStudents: role === ROLES.SUPER_ADMIN || isApprovedTeacher,
       canEditMarks: role === ROLES.SUPER_ADMIN || isApprovedTeacher,
       canPrintDocuments: role === ROLES.SUPER_ADMIN || isApprovedTeacher,
-      signInWithRole, signInTeacher, registerTeacher, refreshMembership, signOut, verifySchool, landingRouteFor,
+      signInWithRole, signInTeacher, registerTeacher, applyToSchool, refreshMembership, signOut, verifySchool, landingRouteFor,
     };
   }, [session, status, error, locationVersion, signInWithRole, signInTeacher, registerTeacher, refreshMembership, signOut, verifySchool]);
 

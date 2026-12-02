@@ -27,6 +27,8 @@ export default function AuthHome() {
   const [studentClass, setStudentClass] = useState(CLASS_OPTIONS[1]?.name ?? CLASS_OPTIONS[0]?.name ?? 'প্রাক-প্রাথমিক');
   const [roll, setRoll] = useState('');
   const [notice, setNotice] = useState('');
+  /** লগইনে এই বিদ্যালয়ের সদস্য না পাওয়া গেলে "আবেদন করুন" প্রস্তাব। */
+  const [applyOffer, setApplyOffer] = useState(null);
   const [identity, setIdentity] = useState('');
   const [password, setPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -82,6 +84,7 @@ export default function AuthHome() {
     event.preventDefault();
     if (isSubmitting) return;
     setNotice('');
+    setApplyOffer(null);
     setIsSubmitting(true);
     try {
       if (!identity.trim() || !password) throw new Error('মোবাইল নম্বর / ইমেইল এবং পাসওয়ার্ড পূরণ করুন।');
@@ -122,7 +125,12 @@ export default function AuthHome() {
           if (!school) throw new Error('বিদ্যালয় নির্বাচন করুন।');
           const result = await auth.signInTeacher?.({ school, uid: account.uid, email: account.email, identity });
           if (result?.ok) navigate(result.redirectTo || '/dashboard', { replace: true });
-          else setNotice(result?.message || 'এই বিদ্যালয়ে শিক্ষক অ্যাকাউন্ট পাওয়া যায়নি।');
+          else {
+            // অ্যাকাউন্ট আছে কিন্তু এই বিদ্যালয়ের সদস্য নন — নতুন অ্যাকাউন্ট
+            // ছাড়াই আবেদন করার প্রস্তাব দেখান।
+            if (result?.canApply) setApplyOffer({ school, account });
+            setNotice(result?.message || 'এই বিদ্যালয়ে শিক্ষক অ্যাকাউন্ট পাওয়া যায়নি।');
+          }
         } else {
           const result = signInWithRole?.(ROLES.STUDENT, { schoolId: school?.id || safeDirectory.schoolId, schoolName: school?.name || '', uid: account.uid, email: account.email, studentId: `student-${account.uid}` });
           if (result?.ok) navigate(result.redirectTo || '/my-result', { replace: true });
@@ -143,7 +151,7 @@ export default function AuthHome() {
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
           <div><h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">আপনার অ্যাকাউন্টে প্রবেশ করুন</h2><p className="mt-1 text-sm text-slate-500 dark:text-slate-400">চালিয়ে যেতে লগইন করুন অথবা নতুন নিবন্ধন করুন</p></div>
         </div>
-        <div className="mb-6 grid grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800"><button type="button" onClick={() => { setTab('login'); setNotice(''); setAdding(false); }} className={`rounded-lg px-3 py-2.5 text-sm font-bold ${tab === 'login' ? 'bg-white text-brand-800 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500'}`}>লগইন</button><button type="button" onClick={() => { setTab('signup'); setNotice(''); }} className={`rounded-lg px-3 py-2.5 text-sm font-bold ${tab === 'signup' ? 'bg-white text-brand-800 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500'}`}>সাইন আপ / নিবন্ধন</button></div>
+        <div className="mb-6 grid grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800"><button type="button" onClick={() => { setTab('login'); setNotice(''); setAdding(false); setApplyOffer(null); }} className={`rounded-lg px-3 py-2.5 text-sm font-bold ${tab === 'login' ? 'bg-white text-brand-800 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500'}`}>লগইন</button><button type="button" onClick={() => { setTab('signup'); setNotice(''); setApplyOffer(null); }} className={`rounded-lg px-3 py-2.5 text-sm font-bold ${tab === 'signup' ? 'bg-white text-brand-800 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500'}`}>সাইন আপ / নিবন্ধন</button></div>
         {tab === 'login' ? (
           <LoginForm
             kind={kind}
@@ -195,6 +203,53 @@ export default function AuthHome() {
             schoolName={school?.name ?? 'বিদ্যালয় নির্বাচন করুন'}
           />
         )}
+        {tab === 'login' && kind === 'teacher' && applyOffer ? (
+          <div className="mt-4 rounded-2xl border border-brand-200 bg-brand-50 p-4 dark:border-brand-800 dark:bg-brand-950/40">
+            <p className="text-sm font-extrabold text-brand-900 dark:text-brand-100">এই বিদ্যালয়ে আবেদন করুন</p>
+            <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-slate-300">
+              {applyOffer.school?.name ? `${applyOffer.school.name} — ` : ''}এই বিদ্যালয়ে আপনার অ্যাকাউন্ট নেই। নতুন অ্যাকাউন্ট খুলতে হবে না — আবেদন করলে বিদ্যালয়ের অ্যাডমিন অনুমোদন দিলেই ঢুকতে পারবেন।
+            </p>
+            <label className="mt-3 block text-xs font-bold text-slate-600 dark:text-slate-300">আপনার নাম</label>
+            <input
+              type="text"
+              value={fullName}
+              onChange={(event) => setFullName(event.target.value)}
+              placeholder="পূর্ণ নাম লিখুন"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+            />
+            <label className="mt-2 block text-xs font-bold text-slate-600 dark:text-slate-300">পদবি</label>
+            <input
+              type="text"
+              value={designation}
+              onChange={(event) => setDesignation(event.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+            />
+            <button
+              type="button"
+              disabled={isSubmitting || !fullName.trim()}
+              onClick={async () => {
+                setIsSubmitting(true);
+                setNotice('');
+                try {
+                  const res = await auth.applyToSchool?.({
+                    school: applyOffer.school, uid: applyOffer.account.uid,
+                    email: applyOffer.account.email, name: fullName.trim(),
+                    designation: designation || 'সহকারী শিক্ষক', phone: identity,
+                  });
+                  if (res?.ok) navigate(res.redirectTo || '/pending-approval', { replace: true });
+                  else setNotice(res?.message || 'আবেদন সম্পন্ন হয়নি।');
+                } catch {
+                  setNotice('আবেদন সম্পন্ন হয়নি; আবার চেষ্টা করুন।');
+                } finally {
+                  setIsSubmitting(false);
+                }
+              }}
+              className="mt-3 w-full rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              আবেদন করুন
+            </button>
+          </div>
+        ) : null}
       </div></section>
     </div>
   </main>;

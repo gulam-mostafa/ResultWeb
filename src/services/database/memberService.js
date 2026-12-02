@@ -8,8 +8,12 @@ import {
   subscribeSchoolTeachers,
   updateTeacherAdmin,
   updateTeacherApprover,
+  updateTeacherAssignments,
+  updateTeacherProfile,
   updateTeacherStatus,
 } from './centralSchoolStore.js';
+import { safeRead } from './dbFallback.js';
+import { dbPaths } from './dbPaths.js';
 
 export function subscribeMembers(schoolId, callback, onStatus) {
   return subscribeSchoolTeachers(schoolId, callback, onStatus);
@@ -51,6 +55,33 @@ export async function restoreMember(schoolId, memberId, actor = null) {
   return restoreSoftRemovedTeacher(schoolId, memberId, actor);
 }
 
+export async function updateMemberProfile(schoolId, memberId, patch, actor = null) {
+  return updateTeacherProfile(schoolId, memberId, patch, actor);
+}
+
+export async function setMemberAssignments(schoolId, memberId, assignments, actor = null) {
+  return updateTeacherAssignments(schoolId, memberId, assignments, actor);
+}
+
+/**
+ * এই অ্যাকাউন্টের সদস্যতা আছে এমন বিদ্যালয়গুলো (`users/{uid}/schools`) —
+ * "আমার বিদ্যালয়" তালিকা ও এক ক্লিকে অন্য বিদ্যালয়ে প্রবেশের জন্য।
+ */
+export async function listMemberSchools(uid) {
+  if (!uid) return [];
+  const value = await safeRead(dbPaths.userSchools(uid), {});
+  const rows = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  return Object.entries(rows)
+    .map(([schoolId, row]) => ({
+      schoolId,
+      name: row?.name || '',
+      status: row?.status || '',
+      isDeleted: row?.isDeleted === true,
+      updatedAt: row?.updatedAt || '',
+    }))
+    .filter((row) => row.schoolId && !row.isDeleted);
+}
+
 export default {
   subscribeMembers,
   subscribeActiveMembers,
@@ -62,4 +93,7 @@ export default {
   setMemberAdmin,
   removeMember,
   restoreMember,
+  updateMemberProfile,
+  setMemberAssignments,
+  listMemberSchools,
 };

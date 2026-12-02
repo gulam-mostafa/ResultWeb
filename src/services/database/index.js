@@ -3,6 +3,8 @@ export * from './dbFallback.js';
 export * from './schoolRegistryService.js';
 export * from './schoolProfileService.js';
 export * from './memberService.js';
+export * from './teacherAssignmentService.js';
+export * from './homeworkService.js';
 export * from './studentService.js';
 export * from './resultService.js';
 export * from './resultConfigService.js';

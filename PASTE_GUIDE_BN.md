@@ -1,90 +1,54 @@
-# পেস্ট গাইড — ব্যাচ ৪ + ৫ + ৫বি + ৫সি + ৫ডি + ৫ই + ৫f + ৫g + ৫h (একসাথে)
+# টিচার ম্যানেজমেন্ট — ফাইল বসানোর নির্দেশনা
 
-ভিত্তি: GitHub-এ পুশ করা ব্যাচ ৪ (fa1f458)। এই zip-এ ব্যাচ ৪-এর পরের সবকিছু একসাথে আছে — আলাদা করে আগের zip বসাতে হবে না।
+সব ফাইল `D:\web site\ResultWeb` ফোল্ডারে বসাবেন। নিচের তালিকার প্রতিটি ফাইল
+তার নিজের জায়গায় যাবে — `src/` দিয়ে শুরু হওয়া পথ অনুযায়ী।
 
-ক্রম: এই zip-টা ResultWeb ফোল্ডারে extract করো — ফাইলগুলো নিজের জায়গায় বসে যাবে। নতুন ফাইল একটা আছে: src/components/results/GridPinnedBar.jsx — এটাও zip-এর ভেতরে নিজের জায়গায় আছে।
+## নতুন ফাইল — ৭টি (আগে ছিল না, নতুন করে তৈরি করতে হবে)
 
-তারপর টার্মিনালে (একবার, একটা একটা করে):
+- `src/pages/AdminPanelPage.jsx`
+- `src/pages/TeacherDetailPage.jsx`
+- `src/pages/MyProfilePage.jsx`
+- `src/components/teachers/TeacherAssignmentsEditor.jsx`
+- `src/components/teachers/TeacherSubjectMarksForm.jsx`
+- `src/services/database/teacherAssignmentService.js`
+- `src/services/database/homeworkService.js`
+
+## বদলানো ফাইল — ১৫টি (আগের ফাইলের জায়গায় বসবে)
+
+- `src/App.jsx`
+- `src/components/layout/AppLayout.jsx`
+- `src/components/layout/Sidebar.jsx`
+- `src/components/onboarding/AuthHome.jsx`
+- `src/components/results/SpreadsheetMarksGrid.jsx`
+- `src/context/AuthContext.jsx`
+- `src/context/SchoolDataContext.jsx`
+- `src/hooks/useResults.js`
+- `src/pages/ResultsPage.jsx`
+- `src/pages/TeacherManagementPage.jsx`
+- `src/services/authService.js`
+- `src/services/database/centralSchoolStore.js`
+- `src/services/database/dbPaths.js`
+- `src/services/database/index.js`
+- `src/services/database/memberService.js`
+
+## ডাটাবেসের নিয়ম (database.rules.json) বদলাতে হবে না
+
+বাড়ির কাজ ও দায়িত্ব আগের অনুমোদিত পথের ভেতরেই আছে
+(`sessions/{year}/homework/...` ও শিক্ষকের নিজের রেকর্ড) — নতুন নিয়ম লাগবে না।
+
+## চালু করার ধাপ
 
 ```
 npm run build
-npm run smoke
-npm run smoke:sections
-```
-
-এই ব্যাচে package.json বদলায়নি, তাই `npm install` লাগবে না। বিল্ডে chunk-size সতর্কতা দেখাতে পারে — বিল্ড থামে না।
-
-কমিট (একটা একটা করে):
-
-```
-git add .
-git commit -m "ব্যাচ ৫h: হেডার আটকানো — main-এর অ্যানিমেশন transform তোলা"
-git push origin main
-```
-
-তারপর লাইভে দেখতে চাইলে:
-
-```
 firebase deploy --only hosting
 ```
 
-শুধু পুশ করলে লাইভ সাইট বদলায় না। আর কমান্ড কপি করার সময় লাইনের শুরুর চিহ্ন কপি করবে না — শুধু কমান্ডটুকু নেবে।
+তারপর ব্রাউজারে হার্ড রিফ্রেশ (Ctrl + Shift + R)।
 
-## ফাইল তালিকা (২৬টি)
+## যা যা পরীক্ষা করবেন
 
-| # | ফাইল (VS Code-এ পূর্ণ লোকেশন) | কী হয়েছে |
-|---|---|---|
-| 1 | `package.json` | jspdf, html2canvas, exceljs |
-| 2 | `package-lock.json` | উপরের লাইব্রেরির লক |
-| 3 | `scripts/smoke/results.smoke.mjs` | ৬-শিট রাউন্ড-ট্রিপ, প্রুফিং রং, তালিকা ডাউনলোড, মার্কশিট জ্যামিতি, পিনড হেডার + উপরের স্ক্রল বার, fade-in-এ transform নেই |
-| 4 | `tailwind.config.js` | **নতুন (৫h)** — fade-in অ্যানিমেশন থেকে transform তোলা (শুধু opacity) |
-| 5 | `src/components/layout/Sidebar.jsx` | সাইডবার খোলা/বন্ধ বাটন, বন্ধ হলে শুধু আইকন |
-| 6 | `src/components/results/ConsolidatedAnnualTable.jsx` | বার্ষিক ট্যাবে শুধু ওজনযুক্ত নম্বর, শেষ কলামে মন্তব্য |
-| 7 | `src/components/results/ExcelPreviewModal.jsx` | আপলোড প্রিভিউতে শ্রেণি-ভিত্তিক ট্যাব |
-| 8 | `src/components/results/GridPinnedBar.jsx` | **নতুন (৫g)** — একটাই পিনড হেডার + একটাই উপরের স্ক্রল বার |
-| 9 | `src/components/results/ResultConfigModal.jsx` | সেভে টোস্ট |
-| 10 | `src/components/results/SpreadsheetMarksGrid.jsx` | ৫f-এর ডাবল ট্যাব বার তোলা, নিচের স্ক্রল বার তোলা, পিনড বার সংযুক্ত |
-| 11 | `src/components/students/StudentTable.jsx` | খোঁজা (নাম/বাবা/মা/রোল/ফোন/জন্ম নিবন্ধন/এনআইডি) |
-| 12 | `src/components/ui/StickyScrollBar.jsx` | বার্ষিক টেবিলে এখনো ব্যবহৃত হয় (নম্বর গ্রিডে আর নয়) |
-| 13 | `src/hooks/useAttendance.js` | উপস্থিতি সেভে `{ synced }` ফেরত |
-| 14 | `src/index.css` | ফলাফল সেকশনের হালকা সবুজ ক্লাস, গ্রিডের নিজের স্ক্রল বার লুকানোর ক্লাস |
-| 15 | `src/pages/AttendancePage.jsx` | সেভে টোস্ট |
-| 16 | `src/pages/DocumentsPage.jsx` | সরাসরি PDF ডাউনলোড বাটন |
-| 17 | `src/pages/ResultsPage.jsx` | সরাসরি PDF, ৬-শিট এক্সেল ডাউনলোড/আপলোড, সতর্কতা কাটা, **তালিকা ডাউনলোড** ছোট বাটন, টোস্ট |
-| 18 | `src/pages/SchoolProfilePage.jsx` | সেভে টোস্ট |
-| 19 | `src/pages/SettingsPage.jsx` | সেভে টোস্ট |
-| 20 | `src/pages/StudentsPage.jsx` | খোঁজা + সেভে টোস্ট |
-| 21 | `src/pages/TeacherManagementPage.jsx` | অনুমোদন/বাতিলে টোস্ট |
-| 22 | `src/services/excel/resultExcel.js` | ৬-শিট ওয়ার্কবুক (ExcelJS ফরম্যাটিং), শাখা কলাম, ক/খ/গ সাজানো, ৬-শিট আপলোড যাচাই |
-| 23 | `src/services/excel/resultListExcel.js` | **নতুন** — তালিকা ডাউনলোড (হুবহু লিস্ট, শুধু দেখার ফাইল) |
-| 24 | `src/styles/print.css` | ২-জন-প্রতি-পেজ শিট ঠিক ১২৯.৪ মিমি, ফাঁকা জায়গা সমানভাবে ছড়ানো, QR ২৪ মিমি, অর্ধেক-পেজ শিটে `overflow: hidden`; ১-জন-প্রতি-পেজ (২৫৮.৯ মিমি) ছোঁয়া হয়নি |
-| 25 | `src/utils/downloadPdf.js` | সরাসরি PDF ডাউনলোড (স্লটে একদম ভরে যায়) |
-| 26 | `src/utils/studentSearch.js` | **নতুন** — শিক্ষার্থী খোঁজার নিয়ম |
-
-## ব্যাচ ৫h-এ নতুন যা ঠিক হয়েছে — হেডার এবার সত্যিই আটকাবে
-
-আসল কারণ পাওয়া গেছে, আসল রেন্ডার দিয়ে মেপে প্রমাণ করা হয়েছে: পেজের মূল `<main>`-এর গায়ে `animate-fade-in` অ্যানিমেশন ছিল — তার শেষ ফ্রেমে `transform: translateY(0)` ছিল, আর fill mode `both` বলে অ্যানিমেশন শেষের পরেও সেই transform চিরদিন লেগে থাকত। transform লেগে থাকা বাবা-এলিমেন্টের ভেতরে `position: fixed` আর ভিউপোর্টের সাপেক্ষে বসে না — পেজের সঙ্গে উপরে চলে যায়। তাই ৫f-এর sticky বারও আটকায়নি, ৫g-এর fixed বারও আটকায়নি।
-
-ফিক্স: `tailwind.config.js`-এ fade-in keyframes থেকে transform পুরোপুরি তোলা হয়েছে — এখন শুধু opacity (ফেড) হয়। দেখতে একই রকম (৬ পিক্সেলের ওঠাটা চোখে পড়ে না)। মেপে দেখা হয়েছে: ফিক্সের আগে স্ক্রল ০-এ বাক্স ৬৪-এ, স্ক্রল ৮০০-এ −৬৮৭-তে চলে যেত; ফিক্সের পর স্ক্রল ০/৮০০/১৬০০ — তিন জায়গাতেই বাক্স ঠিক ৬৪-এ আটকে আছে। `GridPinnedBar.jsx` ছোঁয়া হয়নি — তার মাপজোখ ঠিক ছিল, শুধু এই transform-টাই বাধা দিচ্ছিল।
-
-## আগের ব্যাচের নতুন জিনিস (এই zip-এও আছে)
-- **একটাই হেডার, একটাই স্ক্রল বার (৫g)** — নিচে স্ক্রল করলে একটাই হেডার বার উপরে আটকে থাকে, তার ঠিক নিচে একটাই স্ক্রল বার। ট্যাব ক্লিকে সেকশন মাঝখানে আসে।
-- **তালিকা ডাউনলোড** — গ্রিডের উপরে ছোট বাটন। পেজের লিস্ট হুবহু এক্সেলে: ৬ শিট (প্রতি শ্রেণি এক শিট), শুধু যে প্রান্তিকে ক্লিক করবে সেই প্রান্তিকের ফাইল। মোট/GPA/গ্রেড/মেধাক্রম/মন্তব্য সহ। এটা শুধু দেখার ফাইল — আপলোডের টেমপ্লেট নয়।
-- **৬-শিট এক্সেল** — এক ফাইলে ৬ শ্রেণি, শাখা কলাম, ক/খ/গ সাজানো, ওয়েবের নম্বর আগেই ভরা।
-- **প্রুফিং রং** — ভুল নম্বর (সর্বোচ্চের বেশি) লাল বর্ডারসহ, ফেল লাল, দুর্বল হলুদ।
-- **সরাসরি PDF ডাউনলোড** — প্রিন্ট ডায়ালগ ছাড়া PDF নামে।
-
-## যাচাই (আমার কপিতে)
-`npm run build` ✓ · `npm run check:undefined` ✓ · `npm run smoke` **১৭ PASS** ✓ · `npm run smoke:sections` PASS ✓
-
-## চোখে দেখে যাচাই করতে হবে (পেস্ট + deploy-এর পর)
-- রেজাল্ট পেজে নিচে স্ক্রল করলে একটাই হেডার বার উপরে আটকে থাকে কিনা, আর তার ঠিক নিচে একটাই স্ক্রল বার থাকে কিনা
-- ট্যাবে ক্লিক করলে সেই সেকশন স্ক্রিনের মাঝখানে আসে কিনা; বার টানলে টেবিল পাশে স্ক্রল হয় কিনা
-- **সরাসরি PDF ডাউনলোড বোতামে** ১ জন/পেজ পুরো পেজ ভরে কিনা, ২ জন/পেজে প্রতিটি ঠিক অর্ধেক, QR কাটা নেই কিনা — আর Ctrl+P প্রিন্টেও একই যাচাই
-- একটা প্রিন্ট করা মার্কশিট সাধারণ ফোন দিয়ে স্ক্যান করে দেখো — QR ২৪ মিমিতে স্ক্যান হচ্ছে কিনা। কোনো ফোনে আটকালে `src/styles/print.css`-এ `.rsheet--compact .rsheet__qr` ২৮ মিমি-তে ফিরিয়ে নিতে হবে।
-- তালিকা ডাউনলোড একবার করে দেখো।
-
-## সতর্কতা
-- `rollAssignment.js` ছোঁয়া হয়নি — রোল নিয়ম আগের মতোই (নতুন ভর্তি max+1, খালি রোল চিরদিন খালি)।
-- কোনো হিসাব, সেভ, নম্বর, গ্রেড, মোট বা লেখার বিষয়বস্তু বদলানো হয়নি — শুধু লেআউট/স্ক্রল/হেডার।
-- বার্ষিক টেবিল ছোঁয়া হয়নি — সেখানে নিচের স্ক্রল বার আগের মতোই আছে।
+1. সাইডবারে "অ্যাডমিন প্যানেল" ও "আমার প্রোফাইল" এসেছে কি না।
+2. শিক্ষক ম্যানেজমেন্টে শিক্ষকের নামে ক্লিক করলে বিস্তারিত আসে কি না।
+3. দায়িত্ব সেভ করে রেজাল্টে গেলে শুধু নিজের বিষয়ের ঘরেই লেখা যায় কি না।
+4. লগইনে অন্য বিদ্যালয় বেছে "আবেদন করুন" আসে কি না।
+5. বাড়ির কাজ দিলে তালিকায় আসে কি না।

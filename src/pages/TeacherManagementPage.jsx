@@ -1,8 +1,10 @@
 ﻿import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Check,
   Loader2,
   RotateCcw,
+  Search,
   ShieldCheck,
   ShieldOff,
   ShieldAlert,
@@ -14,6 +16,7 @@ import { MEMBER_STATUS } from '../utils/constants.js';
 import { toBanglaNumber, formatBanglaDate } from '../utils/banglaNumberFormatter.js';
 import {
   removeMember,
+  restoreMember,
   setMemberAdmin,
   setMemberApprover,
   setMemberStatus,
@@ -38,7 +41,9 @@ function MemberMeta({ member }) {
   return (
     <div className="min-w-0">
       <p className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-slate-900">
-        <span className="truncate">{member.name || 'নামহীন শিক্ষক'}</span>
+        <Link to={`/teachers/${member.uid}`} className="truncate hover:text-brand-700 hover:underline" title="বিস্তারিত দেখুন">
+          {member.name || 'নামহীন শিক্ষক'}
+        </Link>
         {roleTags(member).map((tag) => (
           <span key={tag.label} className={clsx('badge', tag.tone)}>
             {tag.label}
@@ -67,14 +72,23 @@ export default function TeacherManagementPage() {
   const [members, setMembers] = useState({});
   const [busyId, setBusyId] = useState('');
   const [notice, setNotice] = useState(null);
+  const [query, setQuery] = useState('');
 
   useEffect(() => {
     if (!user?.schoolId) return undefined;
     return subscribeMembers(user.schoolId, setMembers);
   }, [user?.schoolId]);
 
+  const matchesQuery = (member) => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return true;
+    const haystack = [member.name, member.designation, member.email, member.phone, member.uid]
+      .filter(Boolean).join(' ').toLowerCase();
+    return haystack.includes(needle);
+  };
+
   const { pending, approved, rejected } = useMemo(() => {
-    const all = asList(members).filter((member) => member.uid !== user?.uid);
+    const all = asList(members).filter((member) => member.uid !== user?.uid).filter(matchesQuery);
     return {
       pending: all.filter((member) => member.status === MEMBER_STATUS.PENDING),
       approved: all
@@ -82,7 +96,7 @@ export default function TeacherManagementPage() {
         .sort((a, b) => Number(Boolean(b.isFounder)) - Number(Boolean(a.isFounder))),
       rejected: all.filter((member) => member.status === MEMBER_STATUS.REJECTED),
     };
-  }, [members, user?.uid]);
+  }, [members, user?.uid, query]);
 
   const roster = useMemo(
     () => [
@@ -115,13 +129,16 @@ export default function TeacherManagementPage() {
     else if (action === 'approver') result = await setMemberApprover(user.schoolId, member.uid, value, user);
     else if (action === 'admin') result = await setMemberAdmin(user.schoolId, member.uid, value, user);
     else if (action === 'remove') result = await removeMember(user.schoolId, member.uid, user);
+    else if (action === 'restore') result = await restoreMember(user.schoolId, member.uid, user);
     setBusyId('');
     setNotice({
       ok: Boolean(result?.synced),
       text: result?.synced
         ? action === 'remove'
           ? 'শিক্ষককে এই বিদ্যালয় থেকে সরানো হয়েছে।'
-          : 'পরিবর্তন সংরক্ষণ হয়েছে।'
+          : action === 'restore'
+            ? 'শিক্ষককে ফিরিয়ে আনা হয়েছে — আবার অনুমোদনের জন্য অপেক্ষমাণ তালিকায় যাবে।'
+            : 'পরিবর্তন সংরক্ষণ হয়েছে।'
         : 'পরিবর্তন সংরক্ষণ করা যায়নি; অনুমতি ও সংযোগ যাচাই করে আবার চেষ্টা করুন।',
     });
     if (result?.synced) toast.success('সংরক্ষণ হয়েছে');
@@ -154,6 +171,16 @@ export default function TeacherManagementPage() {
           <p className="mt-1 text-sm text-slate-500">
             শিক্ষক আবেদন অনুমোদন/বাতিল, অ্যাডমিন ভূমিকা প্রদান এবং সদস্য অপসারণ করুন।
           </p>
+        </div>
+        <div className="relative">
+          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="নাম, পদবি বা মোবাইল দিয়ে খুঁজুন…"
+            className="w-64 rounded-full border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm dark:border-slate-700 dark:bg-slate-800"
+          />
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
           <span className="badge bg-rose-100 text-rose-700">অপেক্ষমাণ {toBanglaNumber(pending.length)}</span>
@@ -285,14 +312,26 @@ export default function TeacherManagementPage() {
                 <li key={member.uid} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <MemberMeta member={member} />
                   <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className="btn-emerald btn-sm"
-                      disabled={busy}
-                      onClick={() => act(member, 'status', MEMBER_STATUS.APPROVED)}
-                    >
-                      {busy ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />} পুনরায় অনুমোদন
-                    </button>
+                    {member.isDeleted === true ? (
+                      <button
+                        type="button"
+                        className="btn-emerald btn-sm"
+                        disabled={busy}
+                        onClick={() => act(member, 'restore')}
+                        title="সরানো শিক্ষককে আবার আবেদন হিসেবে ফিরিয়ে আনুন — অ্যাকাউন্ট আগেরটাই থাকবে"
+                      >
+                        {busy ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />} ফিরিয়ে আনুন
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-emerald btn-sm"
+                        disabled={busy}
+                        onClick={() => act(member, 'status', MEMBER_STATUS.APPROVED)}
+                      >
+                        {busy ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />} পুনরায় অনুমোদন
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn-secondary btn-sm"

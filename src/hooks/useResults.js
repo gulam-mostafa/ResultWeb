@@ -43,6 +43,8 @@ export function useResults({
   resultConfigs = {},
   /** `(classId) => boolean` — a class frozen by a completed year-end promotion. */
   isClassLocked = null,
+  /** `(classId, subjectId) => boolean` — a teacher edits only their own subjects (admin: all). */
+  canEditSubject = null,
 }) {
   // Marks/remarks are stored in `…/schools/{schoolId}/sessions/{year}/results/…`,
   // so both the tenant reference and the academic year are always explicit.
@@ -61,6 +63,13 @@ export function useResults({
     if (!classId || classId === 'archive') return false;
     return typeof isClassLocked === 'function' ? isClassLocked(classId) === true : false;
   }, [isClassLocked]);
+
+  /** এই (class, subject)-এ নম্বর লেখা যাবে কি না — না দিলে (null) সব বিষয়ে লেখা যায়। */
+  const subjectAllowed = useCallback((classId, subjectId) => {
+    if (typeof canEditSubject !== 'function') return true;
+    if (!subjectId) return false;
+    return canEditSubject(classId, subjectId) === true;
+  }, [canEditSubject]);
 
   /** The active school's configuration of one class (factory defaults when unset). */
   const getResultConfig = useCallback(
@@ -262,6 +271,9 @@ export function useResults({
       // A frozen class takes no marks — the grid disables the inputs too, so a
       // keystroke here can only come from a stale render or a paste flow.
       if (classLocked(classId)) return;
+      // নিজের বিষয় ছাড়া অন্য বিষয়ের নম্বর — গ্রিডের ঘর লক থাকে, তাই এখানে
+      // পৌঁছানো মানেই পুরনো রেন্ডার বা বাইপাস চেষ্টা; লেখা হবে না।
+      if (!subjectAllowed(classId, subjectId)) return;
       const config = normalizeResultConfig(resultConfigs?.[classId] ?? null, classId || 'c3');
       const subject = config.subjects.find((item) => item.id === subjectId) ?? null;
       const isComponent = component === 'formative' || component === 'summative';
@@ -331,6 +343,7 @@ export function useResults({
           const perSubject = {};
           Object.entries(next).forEach(([key, terms]) => {
             const [subjectId, component = 'total'] = String(key).split(':');
+            if (!subjectAllowed(student.classId, subjectId)) return;
             const raw = terms?.[term.id];
             if (raw === undefined || raw === null || raw === '') return;
             perSubject[subjectId] = perSubject[subjectId] ?? {};
@@ -350,12 +363,18 @@ export function useResults({
           runCloudSave(() => saveStudentTermMarks(tenantRef, term.id, student.classId, studentId, termSubjects, year));
         });
       }
-      updateDataset((prev) => ({
-        ...prev,
-        marks: { ...prev.marks, [studentId]: next },
-      }));
+      updateDataset((prev) => {
+        // অন্য বিষয়ের পুরনো নম্বর অপরিবর্তিত থাকে — শুধু অনুমোদিত বিষয় বদলায়।
+        const previous = prev.marks[studentId] ?? createEmptyMarks();
+        const merged = { ...next };
+        Object.keys(previous).forEach((key) => {
+          const [subjectId] = String(key).split(':');
+          if (!subjectAllowed(student?.classId, subjectId)) merged[key] = previous[key];
+        });
+        return { ...prev, marks: { ...prev.marks, [studentId]: merged } };
+      });
     },
-    [updateDataset, canWriteCloud, tenantRef, year, canWriteTenant, runCloudSave, classLocked],
+    [updateDataset, canWriteCloud, tenantRef, year, canWriteTenant, runCloudSave, classLocked, subjectAllowed],
   );
 
   /** Saves each field of a bulk payload through the single-cell writer. */
@@ -387,6 +406,21 @@ export function useResults({
       // A frozen class takes no uploaded marks — the whole file for that class is
       // refused before any local or cloud write happens.
       if (classLocked(meta.classId)) return { synced: false, reason: 'class-locked' };
+      // এক্সেল আপলোডেও নিজের বিষয় ছাড়া কিছু লেখা যাবে না — অনুমোদিত
+      // বিষয়গুলোই শুধু থাকে; বাকিগুলো ফাইল থেকে বাদ যায়।
+      let dropped = 0;
+      const allowedEntries = {};
+      studentIds.forEach((studentId) => {
+        const kept = {};
+        Object.entries(fieldEntries[studentId] ?? {}).forEach(([fieldKey, payload]) => {
+          const [subjectId] = String(fieldKey).split(':');
+          if (subjectAllowed(meta.classId, subjectId)) kept[fieldKey] = payload;
+          else dropped += 1;
+        });
+        if (Object.keys(kept).length) allowedEntries[studentId] = kept;
+      });
+      if (!Object.keys(allowedEntries).length) return { synced: false, reason: 'no-permission' };
+      const allowedIds = Object.keys(allowedEntries);
       const config = normalizeResultConfig(
         meta.config ?? resultConfigs?.[meta.classId] ?? null,
         meta.classId,
@@ -395,9 +429,9 @@ export function useResults({
       // Local state first, so the grid recalculates immediately.
       updateDataset((prev) => {
         const nextMarks = { ...prev.marks };
-        studentIds.forEach((studentId) => {
+        allowedIds.forEach((studentId) => {
           const existing = { ...(nextMarks[studentId] ?? createEmptyMarks()) };
-          Object.entries(fieldEntries[studentId] ?? {}).forEach(([fieldKey, payload]) => {
+          Object.entries(allowedEntries[studentId] ?? {}).forEach(([fieldKey, payload]) => {
             const value = payload && typeof payload === 'object' ? payload.value : payload;
             // Excel bulk-apply path: same guard, so a Bangla cell value can
             // never reach the local state as NaN.
@@ -420,13 +454,13 @@ export function useResults({
         return { ...prev, marks: nextMarks };
       });
 
-      if (!canWriteCloud || !canWriteTenant) return { synced: false };
+      if (!canWriteCloud || !canWriteTenant) return { synced: false, dropped };
       return runCloudSave(
-        () => saveTermMarksBulk(tenantRef, year, meta.classId, meta.termId, fieldEntries, config),
+        () => saveTermMarksBulk(tenantRef, year, meta.classId, meta.termId, allowedEntries, config),
         { timeoutMs: 15000 },
       );
     },
-    [updateDataset, canWriteCloud, canWriteTenant, tenantRef, year, runCloudSave, resultConfigs, classLocked],
+    [updateDataset, canWriteCloud, canWriteTenant, tenantRef, year, runCloudSave, resultConfigs, classLocked, subjectAllowed],
   );
 
   /**

@@ -167,6 +167,8 @@ export default function SpreadsheetMarksGrid({
   onEntry,
   setMark,
   canEdit = false,
+  /** `(subjectId) => boolean` — this teacher may edit only their own subjects. */
+  canEditSubject = null,
   /** Click on a pupil's NAME → the profile & result-details modal. */
   onShowStudent,
   /** Click on the মন্তব্য cell → the editable remark modal. */
@@ -443,9 +445,11 @@ export default function SpreadsheetMarksGrid({
     const numeric = blank ? null : Number(toEnglishNumber(value));
     const invalid = numeric !== null
       && (!Number.isFinite(numeric) || numeric < 0 || numeric > fieldLimit(field));
+    // নিজের বিষয় নয় — এই ঘর লক থাকে (অ্যাডমিনের সব বিষয় খোলা)।
+    const cellDisabled = disabled || (typeof canEditSubject === 'function' && !canEditSubject(field.subjectId));
     // Proofing (error > combined-fail > single-component > golden) wins over the
     // section tint; the `mark-cell-invalid` class keeps the error focus ring too.
-    const tone = disabled ? '' : proofTone({
+    const tone = cellDisabled ? '' : proofTone({
       entry,
       numeric,
       fieldMax: fieldLimit(field),
@@ -460,7 +464,7 @@ export default function SpreadsheetMarksGrid({
         data-grid-key={key}
         data-group={field.component === 'formative' || field.component === 'summative' ? field.component : 'single'}
         aria-label={`${student.name}, ${field.label}`}
-        disabled={disabled}
+        disabled={cellDisabled}
         type="text"
         inputMode="decimal"
         className={clsx('mark-cell min-w-0 flex-1', groupStyle.input, tone, invalid && 'mark-cell-invalid')}

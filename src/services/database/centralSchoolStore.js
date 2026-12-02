@@ -4,6 +4,7 @@ import { MEMBER_STATUS, resolveClassKey } from '../../utils/constants.js';
 import { normalizeSchoolProfile, pickProfileFields } from '../../utils/schoolProfile.js';
 import { normalizeRoll, planPromotionRolls } from '../../utils/rollAssignment.js';
 import { cleanForCloud, safeRead, safeSubscribe, safeUpdate } from './dbFallback.js';
+import { normalizeAssignments } from './teacherAssignmentService.js';
 import {
   dbPaths,
   getSchoolBasePath,
@@ -1952,4 +1953,60 @@ export async function restoreSoftRemovedTeacher(schoolId, memberId, actor = null
   const { result, member: updated } = await writeTeacherRecord(schoolId, memberId, patch, located);
   await syncTeacherUserPointer(schoolId, updated);
   return result;
+}
+
+/**
+ * শিক্ষকের প্রোফাইল হালনাগাদ (নাম, মোবাইল, পদবি, যোগদানের তারিখ, যোগ্যতা, ঠিকানা)।
+ *
+ * নিজের প্রোফাইল নিজে এডিট করতে পারে; অন্য শিক্ষকের প্রোফাইল শুধু
+ * অনুমোদনকারী (প্রতিষ্ঠাতা/কো-অ্যাডমিন/অনুমোদনকারী) বদলাতে পারে।
+ * শুধু পাঠানো ফিল্ডগুলোই বদলায় — বাকিগুলো আগের মতো থাকে।
+ */
+export async function updateTeacherProfile(schoolId, memberId, patch, actor = null) {
+  if (!schoolId || !memberId || !patch || typeof patch !== 'object') return { synced: false };
+  const located = await locateTeacherRecord(schoolId, memberId);
+  const member = located.record;
+  if (!member) return { synced: false };
+  if (actor?.uid !== memberId && !await canActorApprove(schoolId, actor)) return { synced: false };
+  const now = new Date().toISOString();
+  const fields = {};
+  if (patch.name !== undefined) fields.name = String(patch.name ?? '').trim() || member.name;
+  if (patch.phone !== undefined) fields.phone = String(patch.phone ?? '').trim();
+  if (patch.designation !== undefined) fields.designation = String(patch.designation ?? '').trim() || member.designation;
+  if (patch.joiningDate !== undefined) fields.joiningDate = String(patch.joiningDate ?? '').trim();
+  if (patch.qualification !== undefined) fields.qualification = String(patch.qualification ?? '').trim();
+  if (patch.address !== undefined) fields.address = String(patch.address ?? '').trim();
+  const clean = cleanForCloud({
+    ...fields,
+    updatedAt: now,
+    ...(actor?.uid ? { updatedBy: actor.uid } : {}),
+  });
+  const { result, member: updated } = await writeTeacherRecord(schoolId, memberId, clean, located);
+  await syncTeacherUserPointer(schoolId, updated);
+  return { ...result, member: updated };
+}
+
+/**
+ * শিক্ষকের শ্রেণি-বিষয় দায়িত্ব সেভ করা।
+ *
+ * `assignments` = `{ [classId]: [subjectId, ...] }` — শিক্ষক নিজে সেভ করে;
+ * যেকোনো সময় বাড়ানো-কমানো যায়। অনুমোদনকারীও অন্য শিক্ষকের দায়িত্ব
+ * বদলাতে পারে। ফাঁকা শ্রেণি (কোনো বিষয় নেই) সংরক্ষিত হয় না।
+ */
+export async function updateTeacherAssignments(schoolId, memberId, assignments, actor = null) {
+  if (!schoolId || !memberId) return { synced: false };
+  const located = await locateTeacherRecord(schoolId, memberId);
+  const member = located.record;
+  if (!member) return { synced: false };
+  if (actor?.uid !== memberId && !await canActorApprove(schoolId, actor)) return { synced: false };
+  const now = new Date().toISOString();
+  const clean = cleanForCloud({
+    assignments: normalizeAssignments(assignments),
+    assignmentsUpdatedAt: now,
+    updatedAt: now,
+    ...(actor?.uid ? { updatedBy: actor.uid } : {}),
+  });
+  const { result, member: updated } = await writeTeacherRecord(schoolId, memberId, clean, located);
+  await syncTeacherUserPointer(schoolId, updated);
+  return { ...result, member: updated };
 }

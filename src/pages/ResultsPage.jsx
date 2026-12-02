@@ -23,6 +23,7 @@ import ExcelPreviewModal from '../components/results/ExcelPreviewModal.jsx';
 import AIRemarkModal from '../components/results/AIRemarkModal.jsx';
 import Spinner from '../components/ui/Spinner.jsx';
 import { useToast } from '../components/ui/Toast.jsx';
+import { canTeacherEditSubject } from '../services/database/teacherAssignmentService.js';
 import ResultMarksheetA4 from '../components/documents/ResultMarksheetA4.jsx';
 import AutoPromotionModal from '../components/students/AutoPromotionModal.jsx';
 import StudentDetailsModal from '../components/students/StudentDetailsModal.jsx';
@@ -85,7 +86,7 @@ export default function ResultsPage() {
     januaryWarning,
     autoPromotionNotice,
   } = useSchoolData();
-  const { canManageStudents, canEditMarks, canPrintDocuments } = useAuth();
+  const { user, canManageStudents, canEditMarks, canPrintDocuments } = useAuth();
   const toast = useToast();
 
   const [classId, setClassId] = useState('c5');
@@ -745,6 +746,7 @@ export default function ResultsPage() {
             onEntry={setMark}
             setMark={setMark}
             canEdit={!isConsolidated && canEditMarks && !isReadOnly && !isClassLocked(classId)}
+            canEditSubject={(subjectId) => canTeacherEditSubject(user, classId, subjectId)}
             onShowStudent={setProfileTarget}
             onShowRemark={setRemarkTarget}
             onShowResult={setResultTarget}

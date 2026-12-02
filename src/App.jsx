@@ -46,6 +46,9 @@ import SchoolProfilePage from './pages/SchoolProfilePage.jsx';
 import TeacherManagementPage from './pages/TeacherManagementPage.jsx';
 import VerifyResultPage from './pages/VerifyResultPage.jsx';
 import SuggestionsPage from './pages/SuggestionsPage.jsx';
+import AdminPanelPage from './pages/AdminPanelPage.jsx';
+import TeacherDetailPage from './pages/TeacherDetailPage.jsx';
+import MyProfilePage from './pages/MyProfilePage.jsx';
 
 export default function App() {
   return <Routes>
@@ -62,6 +65,9 @@ export default function App() {
       <Route path="/attendance" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><AttendancePage /></ProtectedRoute>} />
       <Route path="/documents" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><DocumentsPage /></ProtectedRoute>} />
       <Route path="/suggestions/manage" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><SuggestionsPage manage /></ProtectedRoute>} />
+      <Route path="/admin" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><AdminPanelPage /></ProtectedRoute>} />
+      <Route path="/teachers/:memberId" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><TeacherDetailPage /></ProtectedRoute>} />
+      <Route path="/my-profile" element={<ProtectedRoute allowedRoles={['school_admin']}><MyProfilePage /></ProtectedRoute>} />
       <Route path="/my-result" element={<ProtectedRoute allowedRoles={['student']}><MyResultPage /></ProtectedRoute>} />
       <Route path="/school-profile" element={<ProtectedRoute allowedRoles={['school_admin']}><SchoolProfilePage /></ProtectedRoute>} />
       <Route path="/teacher-management" element={<ProtectedRoute allowedRoles={['school_admin']}><TeacherManagementPage /></ProtectedRoute>} />

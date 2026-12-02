@@ -24,6 +24,8 @@ const ROUTE_TITLES = Object.freeze({
   '/attendance': 'উপস্থিতি',
   '/documents': 'ডকুমেন্টস',
   '/suggestions/manage': 'সাজেশন',
+  '/admin': 'অ্যাডমিন প্যানেল',
+  '/my-profile': 'আমার প্রোফাইল',
   '/my-result': 'আমার ফলাফল',
   '/schools': 'স্কুল ডিরেক্টরি',
   '/school-profile': 'বিদ্যালয় প্রোফাইল',
@@ -35,7 +37,8 @@ export default function AppLayout({ title, subtitle }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
   const { schoolProfile, isReadOnly, isViewYearComplete, viewYear, activeYear, setViewYear } = useSchoolData();
-  const pageTitle = title ?? ROUTE_TITLES[location.pathname] ?? 'ড্যাশবোর্ড';
+  const pageTitle = title ?? ROUTE_TITLES[location.pathname]
+    ?? (location.pathname.startsWith('/teachers/') ? 'শিক্ষকের বিস্তারিত' : 'ড্যাশবোর্ড');
 
   return (
     <div className={`app-shell ${lockedViewClass(isReadOnly)}`}>

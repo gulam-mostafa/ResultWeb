@@ -21,6 +21,7 @@ import {
   subscribeResults,
   subscribeSchoolProfile,
   subscribeAllResultConfigs,
+  canTeacherEditSubject,
   saveClassResultConfig,
   resetClassResultConfig,
   saveSchoolProfile,
@@ -630,6 +631,11 @@ export function SchoolDataProvider({ children }) {
     isClassLocked,
   });
 
+  const canEditSubject = useCallback(
+    (classId, subjectId) => canTeacherEditSubject(user, classId, subjectId),
+    [user],
+  );
+
   const {
     getResultConfig,
     getStudentResult,
@@ -658,6 +664,7 @@ export function SchoolDataProvider({ children }) {
     getStudentsOfClass,
     resultConfigs,
     isClassLocked,
+    canEditSubject,
   });
 
   /* ---------------------------------------------------------------- *

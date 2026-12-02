@@ -51,7 +51,9 @@ export const DEMO_ACCOUNTS = Object.freeze([
   },
 ]);
 
-const SESSION_DURATION_MS = 1000 * 60 * 60 * 12; // 12 hours
+// একবার লগইন করলে অনেক দিন (৩০ দিন) থাকবে — ব্রাউজারে সেভ হয়ে থাকা
+// বিদ্যালয়সহ সেশনটি এই মেয়াদের মধ্যে এক ক্লিকে ফিরে আসে।
+const SESSION_DURATION_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 
 export const findDemoAccount = (role) => DEMO_ACCOUNTS.find((account) => account.role === role) ?? null;
 

@@ -12,6 +12,7 @@ import {
   Building2,
   ShieldCheck,
   UserCog,
+  UserRound,
   School as SchoolIcon,
   ChevronRight,
   ArrowUpRight,
@@ -104,6 +105,21 @@ const NAV_ITEMS = [
     hint: 'আবেদন অনুমোদন ও ক্ষমতা ব্যবস্থাপনা',
   },
   {
+    to: '/my-profile',
+    label: 'আমার প্রোফাইল',
+    icon: UserRound,
+    roles: ['school_admin'],
+    hint: 'প্রোফাইল, দায়িত্ব ও রেজাল্ট এন্ট্রি',
+  },
+  {
+    to: '/admin',
+    label: 'অ্যাডমিন প্যানেল',
+    icon: ShieldCheck,
+    roles: ['super_admin', 'school_admin'],
+    adminPanelOnly: true,
+    hint: 'সিস্টেম নিয়ন্ত্রণ',
+  },
+  {
     to: '/settings',
     label: 'সেটিংস',
     icon: Settings,
@@ -116,7 +132,7 @@ const NAV_ITEMS = [
 const COLLAPSED_KEY = 'resultweb.sidebarCollapsed';
 
 export default function Sidebar({ mobileOpen = false, onNavigate }) {
-  const { role, user, signOut, canApproveTeachers } = useAuth();
+  const { role, user, signOut, canApproveTeachers, canAccessAdminPanel } = useAuth();
   const { schoolProfile } = useSchoolData();
   const [pendingCount, setPendingCount] = useState(0);
   /**
@@ -159,7 +175,7 @@ export default function Sidebar({ mobileOpen = false, onNavigate }) {
     });
   }, [user?.schoolId, user?.uid, canApproveTeachers]);
 
-  const visibleItems = NAV_ITEMS.filter((item) => item.roles.includes(role) && (!item.approversOnly || canApproveTeachers));
+  const visibleItems = NAV_ITEMS.filter((item) => item.roles.includes(role) && (!item.approversOnly || canApproveTeachers) && (!item.adminPanelOnly || canAccessAdminPanel));
 
   return (
     <>
