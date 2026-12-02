@@ -2,7 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { MEMBER_STATUS, ROLES, STORAGE_KEYS } from '../utils/constants.js';
 import { createSession, readSession, persistSession, clearSession, landingRouteFor, verifyEmisCredentials } from '../services/authService.js';
 import { ensureSchoolProfile, readSchoolProfile } from '../services/database/schoolProfileService.js';
-import { readMember, registerMember, subscribeMembers } from '../services/database/memberService.js';
+import { executePendingLeave, readMember, registerMember, subscribeMembers, updateMemberLeaveIntent } from '../services/database/memberService.js';
+import { archiveAndRemoveAccount } from '../services/database/accountDeletionService.js';
+import { deleteFirebaseAccount, loginFirebaseAccount } from '../services/firebaseAuthService.js';
 import {
   DEMO_SCHOOL_LOCATION,
   addSchool,
@@ -257,6 +259,12 @@ export function AuthProvider({ children }) {
       const stamped = stampSession(next);
       setSession(stamped);
       setStatus('authenticated');
+      // বদলির আবেদনে "আগের বিদ্যালয় ছেড়ে যাব" জমা থাকলে — নতুন বিদ্যালয়ে
+      // প্রথম প্রবেশের সময়ই আগের বিদ্যালয় থেকে সরে যাওয়া কার্যকর হয়।
+      // একমাত্র অ্যাডমিন হলে সরে যাওয়া হয় না (তিনি আগের বিদ্যালয়েও থাকেন)।
+      if (member.status === MEMBER_STATUS.APPROVED && member.leaveFromSchoolId) {
+        try { await executePendingLeave(school.id, uid); } catch { /* ছেড়ে যাওয়া না হলেও লগইন আটকাবে না */ }
+      }
       return {
         ok: true,
         session: stamped,
@@ -276,7 +284,7 @@ export function AuthProvider({ children }) {
    * শিক্ষক সেখানে ঢুকতে পারেন। সরানো (soft-deleted) শিক্ষক আবার আবেদন
    * করলেও একই পথে নতুন pending রেকর্ড তৈরি হয়।
    */
-  const applyToSchool = useCallback(async ({ school, uid, email, name, designation, phone, switchSession = true }) => {
+  const applyToSchool = useCallback(async ({ school, uid, email, name, designation, phone, switchSession = true, leaveFromSchoolId = null, leaveDeleteActivities = false }) => {
     if (!school?.id || !uid) return { ok: false, message: 'বিদ্যালয় ও অ্যাকাউন্ট তথ্য প্রয়োজন।' };
     setStatus('authenticating');
     setError(null);
@@ -299,11 +307,17 @@ export function AuthProvider({ children }) {
           schoolId: school.id, schoolName: school.name || '',
           divisionId: school.divisionId || '', districtId: school.districtId || '',
           upazilaId: school.upazilaId || '',
+          ...(leaveFromSchoolId ? { leaveFromSchoolId, leaveDeleteActivities: Boolean(leaveDeleteActivities) } : {}),
         },
         { founder: false },
       );
       if (!result?.member) throw new Error('membership registration failed');
       const member = result.member;
+      // আগে আবেদন করা থাকলে (pending) নতুন ইচ্ছাটি রেকর্ডে বসিয়ে নিন —
+      // registerMember তখন পুরনো রেকর্ডই ফেরত দেয়, নতুন ফিল্ড জমা হয় না।
+      if (leaveFromSchoolId && member?.status === MEMBER_STATUS.PENDING && member.leaveFromSchoolId !== leaveFromSchoolId) {
+        await updateMemberLeaveIntent(school.id, uid, { leaveFromSchoolId, leaveDeleteActivities }, { uid });
+      }
       // অ্যাপের ভেতর থেকে বদলির আবেদন (switchSession: false) — বর্তমান
       // বিদ্যালয়ের সেশনেই থাকবে; শুধু আবেদনটি জমা হবে। লগইন পাতা থেকে
       // আবেদন করলে (switchSession: true) নতুন সেশন নিয়ে pending পাতায় যাবে।
@@ -475,6 +489,43 @@ export function AuthProvider({ children }) {
     setError(null);
   }, []);
 
+  /**
+   * নিজের অ্যাকাউন্ট সম্পূর্ণ মুছে ফেলা (চাকরি ছেড়ে দিলে)।
+   * ১. পাসওয়ার্ড দিয়ে আবার লগইন (সাম্প্রতিক লগইন — Firebase Auth মুছতে লাগে)।
+   * ২. ডাটাবেস: সংরক্ষণাগারে (deletedUsers) জমা + সব বিদ্যালয় থেকে সদস্য-রেকর্ড মোছা।
+   * ৩. Firebase Auth থেকে সাইন-ইন অ্যাকাউন্ট মোছা। ৪. লোকাল সেশন পরিষ্কার।
+   * পরে একই ইমেইল/ফোনে নতুন অ্যাকাউন্ট খোলা যায় — পুরনো ডাটার সঙ্গে কোনো
+   * সম্পর্ক থাকে না; পুরনো ডাটা শুধু সংরক্ষণাগারে থাকে, অ্যাডমিন শুধু পড়তে পারে।
+   */
+  const deleteOwnAccount = useCallback(async ({ replacementUid = null, transferAdmin = false, password = '' } = {}) => {
+    if (!user?.uid) return { ok: false, reason: 'no-user' };
+    const identity = user.email || user.phone || '';
+    if (!identity || !password) return { ok: false, reason: 'password-required' };
+    try {
+      await loginFirebaseAccount(identity, password);
+    } catch {
+      return { ok: false, reason: 'wrong-password' };
+    }
+    const removed = await archiveAndRemoveAccount({
+      uid: user.uid,
+      replacementUid: replacementUid || null,
+      currentSchoolId: user.schoolId || '',
+      transferAdmin: Boolean(transferAdmin),
+    });
+    if (!removed?.ok) return { ok: false, reason: removed?.reason || 'delete-failed', schoolName: removed?.schoolName || '' };
+    let authDeleted = true;
+    let authCode = '';
+    try {
+      const authResult = await deleteFirebaseAccount();
+      authDeleted = Boolean(authResult?.ok);
+      authCode = authResult?.code || '';
+    } catch {
+      authDeleted = false;
+    }
+    signOut();
+    return { ok: true, authDeleted, authCode };
+  }, [user, signOut]);
+
   const value = useMemo(() => {
     const currentUser = session?.user ?? null;
     const role = currentUser?.role ?? null;
@@ -493,9 +544,9 @@ export function AuthProvider({ children }) {
       canManageStudents: role === ROLES.SUPER_ADMIN || isApprovedTeacher,
       canEditMarks: role === ROLES.SUPER_ADMIN || isApprovedTeacher,
       canPrintDocuments: role === ROLES.SUPER_ADMIN || isApprovedTeacher,
-      signInWithRole, signInTeacher, registerTeacher, applyToSchool, refreshMembership, signOut, verifySchool, landingRouteFor,
+      signInWithRole, signInTeacher, registerTeacher, applyToSchool, refreshMembership, signOut, verifySchool, landingRouteFor, deleteOwnAccount,
     };
-  }, [session, status, error, locationVersion, signInWithRole, signInTeacher, registerTeacher, refreshMembership, signOut, verifySchool]);
+  }, [session, status, error, locationVersion, signInWithRole, signInTeacher, registerTeacher, refreshMembership, signOut, verifySchool, deleteOwnAccount]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

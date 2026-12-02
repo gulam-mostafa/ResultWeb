@@ -1,16 +1,23 @@
 import {
+  executePendingLeave as executePendingLeaveStore,
+  isSoleAdmin as isSoleAdminStore,
+  leaveSchool as leaveSchoolStore,
   readSchoolTeacher,
   readUserPointer,
   registerSchoolTeacher,
+  removeTeacherRecord as removeTeacherRecordStore,
   restoreSoftRemovedTeacher,
   softRemoveTeacher,
   subscribeActiveSchoolTeachers,
   subscribeSchoolTeachers,
+  transferAssignments as transferAssignmentsStore,
+  updateMemberLeaveIntent as updateMemberLeaveIntentStore,
   updateTeacherAdmin,
   updateTeacherApprover,
   updateTeacherAssignments,
   updateTeacherProfile,
   updateTeacherStatus,
+  withdrawApplication as withdrawApplicationStore,
 } from './centralSchoolStore.js';
 import { safeRead } from './dbFallback.js';
 import { dbPaths } from './dbPaths.js';
@@ -63,6 +70,34 @@ export async function setMemberAssignments(schoolId, memberId, assignments, acto
   return updateTeacherAssignments(schoolId, memberId, assignments, actor);
 }
 
+export async function isSoleAdmin(schoolId, memberId) {
+  return isSoleAdminStore(schoolId, memberId);
+}
+
+export async function withdrawApplication(schoolId, memberId, actor = null) {
+  return withdrawApplicationStore(schoolId, memberId, actor);
+}
+
+export async function leaveSchool(schoolId, memberId, actor = null, options = {}) {
+  return leaveSchoolStore(schoolId, memberId, actor, options);
+}
+
+export async function updateMemberLeaveIntent(schoolId, memberId, intent = {}, actor = null) {
+  return updateMemberLeaveIntentStore(schoolId, memberId, intent, actor);
+}
+
+export async function executePendingLeave(schoolId, memberId) {
+  return executePendingLeaveStore(schoolId, memberId);
+}
+
+export async function transferAssignments(schoolId, fromUid, toUid, actor = null, options = {}) {
+  return transferAssignmentsStore(schoolId, fromUid, toUid, actor, options);
+}
+
+export async function removeTeacherRecord(schoolId, memberId, actor = null) {
+  return removeTeacherRecordStore(schoolId, memberId, actor);
+}
+
 /**
  * এই অ্যাকাউন্টের সদস্যতা আছে এমন বিদ্যালয়গুলো (`users/{uid}/schools`) —
  * "আমার বিদ্যালয়" তালিকা ও এক ক্লিকে অন্য বিদ্যালয়ে প্রবেশের জন্য।
@@ -96,4 +131,11 @@ export default {
   updateMemberProfile,
   setMemberAssignments,
   listMemberSchools,
+  isSoleAdmin,
+  withdrawApplication,
+  leaveSchool,
+  updateMemberLeaveIntent,
+  executePendingLeave,
+  transferAssignments,
+  removeTeacherRecord,
 };

@@ -20,6 +20,14 @@
       }
     },
 
+    "deletedUsers": {
+      "$uid": {
+        ".read": "auth != null && (auth.uid === $uid || root.child('users').child(auth.uid).child('status').val() === 'approved')",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.hasChildren(['uid', 'deletedAt'])"
+      }
+    },
+
     "schoolLocator": {
       ".read": true,
       "$schoolId": { ".write": "auth != null" }
@@ -104,6 +112,12 @@
                       ".read": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schoolId').val() === $schoolId || root.child('divisions').child($divisionId).child('districts').child($districtId).child('upazilas').child($upazilaId).child('schools').child($schoolId).child('teachers').child(auth.uid).child('status').val() === 'approved')",
                       "$uid": {
                         ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || auth.uid === $uid || (root.child('divisions').child($divisionId).child('districts').child($districtId).child('upazilas').child($upazilaId).child('schools').child($schoolId).child('teachers').child(auth.uid).child('canApprove').val() === true && root.child('divisions').child($divisionId).child('districts').child($districtId).child('upazilas').child($upazilaId).child('schools').child($schoolId).child('teachers').child(auth.uid).child('status').val() === 'approved'))",
+                        "assignments": {
+                          ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('divisions').child($divisionId).child('districts').child($districtId).child('upazilas').child($upazilaId).child('schools').child($schoolId).child('teachers').child(auth.uid).child('status').val() === 'approved')"
+                        },
+                        "assignmentsUpdatedAt": {
+                          ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('divisions').child($divisionId).child('districts').child($districtId).child('upazilas').child($upazilaId).child('schools').child($schoolId).child('teachers').child(auth.uid).child('status').val() === 'approved')"
+                        },
                         "status": {
                           ".validate": "newData.val() === 'pending' || newData.val() === 'approved' || newData.val() === 'rejected'"
                         }

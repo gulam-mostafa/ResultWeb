@@ -427,6 +427,9 @@ export const dbPaths = Object.freeze({
     `${sessionOrLegacy(reference, year)}/passedArchive/${segment(studentMasterId)}`,
 
   /* ---------------- User lookups ---------------- */
+  /** মুছে ফেলা অ্যাকাউন্টের সংরক্ষণাগার — `deletedUsers/{uid}`। */
+  deletedUsers: () => 'deletedUsers',
+  deletedUser: (uid) => `deletedUsers/${segment(uid)}`,
   users: () => USERS_ROOT,
   user: (uid) => getUserPath(uid),
   /** Index of every school a teacher belongs to (fast multi-school sign-in). */

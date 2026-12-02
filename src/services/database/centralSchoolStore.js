@@ -3,7 +3,7 @@ import { db } from '../../firebase/firebaseConfig.js';
 import { MEMBER_STATUS, resolveClassKey } from '../../utils/constants.js';
 import { normalizeSchoolProfile, pickProfileFields } from '../../utils/schoolProfile.js';
 import { normalizeRoll, planPromotionRolls } from '../../utils/rollAssignment.js';
-import { cleanForCloud, safeRead, safeSubscribe, safeUpdate } from './dbFallback.js';
+import { cleanForCloud, safeRead, safeRemove, safeSubscribe, safeUpdate } from './dbFallback.js';
 import { normalizeAssignments } from './teacherAssignmentService.js';
 import {
   dbPaths,
@@ -1849,19 +1849,19 @@ export async function registerSchoolTeacher(schoolId, member, { founder = false 
 
 async function canActorApprove(schoolId, actor) {
   if (!actor?.uid || (actor.schoolId && actor.schoolId !== schoolId)) return false;
+  if (actor.role === 'super_admin') return true;
   const member = await readSchoolTeacher(schoolId, actor.uid);
   if (member) {
+    // শুধু অনুমোদিত প্রতিষ্ঠাতা/অ্যাডমিন/অনুমোদনকারী — সাধারণ অনুমোদিত
+    // শিক্ষক এতে পড়ে না। (আগের শর্তে status === 'approved' থাকায় যেকোনো
+    // অনুমোদিত শিক্ষকই "অনুমোদনকারী" হয়ে যেত — সেটা ছিল ভুল।)
     return Boolean(
       member.isDeleted !== true
-      && (
-        member.status === MEMBER_STATUS.APPROVED
-        || member.isFounder
-        || member.isAdmin
-        || member.canApprove
-      ),
+      && member.status === MEMBER_STATUS.APPROVED
+      && (member.isFounder || member.isAdmin || member.canApprove),
     );
   }
-  return actor.isFounder === true || actor.isAdmin === true || actor.status === MEMBER_STATUS.APPROVED;
+  return actor.isFounder === true || actor.isAdmin === true;
 }
 
 export async function updateTeacherStatus(schoolId, memberId, status, actor = null) {
@@ -1956,6 +1956,169 @@ export async function restoreSoftRemovedTeacher(schoolId, memberId, actor = null
 }
 
 /**
+ * কোনো বিদ্যালয়ের একমাত্র অ্যাডমিন কি না — ওই বিদ্যালয়ে অনুমোদিত
+ * প্রতিষ্ঠাতা/অ্যাডমিন আর কেউ না থাকলে true। বিদ্যালয় অ্যাডমিনশূন্য
+ * হতে দেবে না — ছেড়ে যাওয়া ও অ্যাকাউন্ট ডিলিট, দুটোতেই এই পরীক্ষা লাগে।
+ */
+export async function isSoleAdmin(schoolId, memberId) {
+  if (!schoolId || !memberId) return false;
+  const path = await resolveSchoolTeachersPath(schoolId);
+  const teachers = asRecord(await safeRead(path, {}));
+  return !Object.values(teachers).some((row) => (
+    row?.uid !== memberId
+    && row?.isDeleted !== true
+    && row?.status === MEMBER_STATUS.APPROVED
+    && (row?.isFounder === true || row?.isAdmin === true)
+  ));
+}
+
+async function canSelfManage(schoolId, actor) {
+  if (!schoolId || !actor?.uid) return null;
+  const located = await locateTeacherRecord(schoolId, actor.uid);
+  const member = located.record;
+  if (!member || member.isDeleted === true) return null;
+  if (!(member.status === MEMBER_STATUS.APPROVED || member.isFounder || member.isAdmin || member.canApprove)) return null;
+  return { located, member };
+}
+
+/**
+ * নিজের সদস্য-রেকর্ড সম্পূর্ণ মুছে ফেলা (হার্ড রিমুভ) — সদস্য নিজে, অথবা
+ * অ্যাকাউন্ট ডিলিটের সময়। রেকর্ড + users/{uid}/schools/{schoolId} ইনডেক্স —
+ * দুটোই মুছে যায়। শিক্ষার্থীদের নম্বর/বাড়ির কাজ ছোঁয়া হয় না।
+ */
+export async function removeTeacherRecord(schoolId, memberId, actor = null) {
+  if (!schoolId || !memberId || actor?.uid !== memberId) return { synced: false, reason: 'no-permission' };
+  const located = await locateTeacherRecord(schoolId, memberId);
+  if (!located.record) return { synced: false, reason: 'not-found' };
+  const removed = await safeRemove(`${located.path}/${memberId}`);
+  await safeRemove(dbPaths.userSchool(memberId, schoolId));
+  return removed;
+}
+
+/**
+ * বদলির আবেদন প্রত্যাহার — শুধু আবেদনকারী নিজে, শুধু অপেক্ষমাণ (pending)
+ * আবেদনের ক্ষেত্রে। অনুমোদিত সদস্যতা এতে মোছা যায় না।
+ */
+export async function withdrawApplication(schoolId, memberId, actor = null) {
+  if (!schoolId || !memberId || actor?.uid !== memberId) return { ok: false, reason: 'no-permission' };
+  const located = await locateTeacherRecord(schoolId, memberId);
+  if (!located.record) return { ok: false, reason: 'not-found' };
+  if (located.record.status !== MEMBER_STATUS.PENDING) return { ok: false, reason: 'not-pending' };
+  const removed = await removeTeacherRecord(schoolId, memberId, actor);
+  return { ok: Boolean(removed?.synced !== false), removed };
+}
+
+/**
+ * এই বিদ্যালয় থেকে নিজে সরে যাওয়া (বদলির সময়) — সদস্য নিজে।
+ * hard: false → সদস্যতা শেষ (soft-remove; অ্যাডমিন চাইলে ফিরিয়ে আনতে পারে)।
+ * hard: true → রেকর্ড সম্পূর্ণ মুছে যায়।
+ * একমাত্র অ্যাডমিন হলে সরে যাওয়া যায় না — বিদ্যালয় অ্যাডমিনশূন্য হবে না।
+ */
+export async function leaveSchool(schoolId, memberId, actor = null, { hard = false } = {}) {
+  if (!schoolId || !memberId || actor?.uid !== memberId) return { ok: false, reason: 'no-permission' };
+  const self = await canSelfManage(schoolId, actor);
+  if (!self) return { ok: false, reason: 'not-member' };
+  if (await isSoleAdmin(schoolId, memberId)) return { ok: false, reason: 'sole-admin' };
+  if (hard) {
+    const removed = await removeTeacherRecord(schoolId, memberId, actor);
+    return { ok: Boolean(removed?.synced !== false), hard: true };
+  }
+  const now = new Date().toISOString();
+  const patch = cleanForCloud({
+    isDeleted: true,
+    deletedAt: now,
+    deletedBy: memberId,
+    status: MEMBER_STATUS.REJECTED,
+    canApprove: false,
+    isAdmin: false,
+    updatedAt: now,
+  });
+  const { result, member: updated } = await writeTeacherRecord(schoolId, memberId, patch, self.located);
+  await syncTeacherUserPointer(schoolId, updated);
+  return { ...result, ok: result?.synced !== false, hard: false };
+}
+
+/**
+ * বদলির আবেদনে জমা দেওয়া "ছেড়ে যাওয়ার ইচ্ছা" আপডেট করা — শুধু আবেদনকারী
+ * নিজে, শুধু অপেক্ষমাণ আবেদনে। (আগে আবেদন করে পরে মত বদলালে কাজে লাগে।)
+ */
+export async function updateMemberLeaveIntent(schoolId, memberId, { leaveFromSchoolId = null, leaveDeleteActivities = false } = {}, actor = null) {
+  if (!schoolId || !memberId || actor?.uid !== memberId) return { synced: false, reason: 'no-permission' };
+  const located = await locateTeacherRecord(schoolId, memberId);
+  if (!located.record || located.record.status !== MEMBER_STATUS.PENDING) return { synced: false, reason: 'not-pending' };
+  const patch = cleanForCloud({
+    leaveFromSchoolId: leaveFromSchoolId || null,
+    leaveDeleteActivities: Boolean(leaveDeleteActivities),
+    updatedAt: new Date().toISOString(),
+  });
+  const { result } = await writeTeacherRecord(schoolId, memberId, patch, located);
+  return result;
+}
+
+/**
+ * নতুন বিদ্যালয়ে প্রথম প্রবেশের সময় আগের বিদ্যালয় থেকে সরে যাওয়া —
+ * আবেদনে leaveFromSchoolId জমা থাকলে এটাই কার্যকর করে। একমাত্র অ্যাডমিন
+ * হলে সরে যাওয়া হয় না (তিনি আগের বিদ্যালয়েও থেকে যান)।
+ */
+export async function executePendingLeave(schoolId, memberId) {
+  if (!schoolId || !memberId) return { ok: false, reason: 'missing' };
+  const located = await locateTeacherRecord(schoolId, memberId);
+  const member = located.record;
+  const leaveFrom = member?.leaveFromSchoolId || null;
+  if (!member || member.status !== MEMBER_STATUS.APPROVED || !leaveFrom) return { ok: false, reason: 'no-leave' };
+  const result = await leaveSchool(leaveFrom, memberId, { uid: memberId }, { hard: Boolean(member.leaveDeleteActivities) });
+  // ইচ্ছাটি একবারই কার্যকর হবে — সফল হোক বা একমাত্র অ্যাডমিনের জন্য বাদ যাক,
+  // ফিল্ড দুটি মুছে যায়।
+  await writeTeacherRecord(schoolId, memberId, cleanForCloud({
+    leaveFromSchoolId: null,
+    leaveDeleteActivities: null,
+    updatedAt: new Date().toISOString(),
+  }), located);
+  return { ok: Boolean(result?.ok), left: Boolean(result?.ok), reason: result?.reason || null };
+}
+
+/**
+ * নিজের দায়িত্ব (শ্রেণি-বিষয়) অন্য শিক্ষকের কাছে হস্তান্তর — দায়িত্বের
+ * মালিক নিজে, অথবা অনুমোদনকারী। নতুন শিক্ষকের দায়িত্বের সঙ্গে যুক্ত হয়
+ * (বদলে যায় না)। অ্যাডমিনের দায়িত্ব হস্তান্তর করতে হলে হস্তান্তরকারীর
+ * নিজেরই অ্যাডমিন/অনুমোদন ক্ষমতা থাকতে হবে।
+ */
+export async function transferAssignments(schoolId, fromUid, toUid, actor = null, { includeAdmin = false } = {}) {
+  if (!schoolId || !fromUid || !toUid || fromUid === toUid) return { ok: false, reason: 'missing' };
+  const isOwner = actor?.uid === fromUid;
+  if (!isOwner && !await canActorApprove(schoolId, actor)) return { ok: false, reason: 'no-permission' };
+  const fromLocated = await locateTeacherRecord(schoolId, fromUid);
+  const from = fromLocated.record;
+  if (!from || from.isDeleted === true) return { ok: false, reason: 'not-found' };
+  const toLocated = await locateTeacherRecord(schoolId, toUid);
+  const to = toLocated.record;
+  if (!to || to.isDeleted === true || to.status !== MEMBER_STATUS.APPROVED) return { ok: false, reason: 'not-approved' };
+  const fromAssignments = normalizeAssignments(from.assignments);
+  const toAssignments = normalizeAssignments(to.assignments);
+  const merged = normalizeAssignments({
+    ...toAssignments,
+    ...Object.fromEntries(Object.entries(fromAssignments).map(([classId, subjects]) => [
+      classId,
+      [...new Set([...(toAssignments[classId] ?? []), ...subjects])],
+    ])),
+  });
+  const now = new Date().toISOString();
+  const wrote = await safeUpdate(`${toLocated.path}/${toUid}`, cleanForCloud({
+    assignments: merged,
+    assignmentsUpdatedAt: now,
+  }));
+  if (wrote?.synced === false) return { ok: false, reason: 'write-failed' };
+  let adminTransferred = false;
+  if (includeAdmin && (from.isAdmin === true || from.canApprove === true) && actor?.uid) {
+    const adminResult = await updateTeacherAdmin(schoolId, toUid, true, actor);
+    const approverResult = await updateTeacherApprover(schoolId, toUid, true, actor);
+    adminTransferred = adminResult?.synced !== false && approverResult?.synced !== false;
+  }
+  return { ok: true, assignments: merged, adminTransferred };
+}
+
+
+/**
  * শিক্ষকের প্রোফাইল হালনাগাদ (নাম, মোবাইল, পদবি, যোগদানের তারিখ, যোগ্যতা, ঠিকানা)।
  *
  * নিজের প্রোফাইল নিজে এডিট করতে পারে; অন্য শিক্ষকের প্রোফাইল শুধু
@@ -1967,7 +2130,8 @@ export async function updateTeacherProfile(schoolId, memberId, patch, actor = nu
   const located = await locateTeacherRecord(schoolId, memberId);
   const member = located.record;
   if (!member) return { synced: false };
-  if (actor?.uid !== memberId && !await canActorApprove(schoolId, actor)) return { synced: false };
+  // প্রোফাইল এডিট শুধু নিজের — অন্যের প্রোফাইলে অ্যাডমিনও এডিট করতে পারবে না।
+  if (actor?.uid !== memberId) return { synced: false };
   const now = new Date().toISOString();
   const fields = {};
   if (patch.name !== undefined) fields.name = String(patch.name ?? '').trim() || member.name;
@@ -1998,7 +2162,8 @@ export async function updateTeacherAssignments(schoolId, memberId, assignments, 
   const located = await locateTeacherRecord(schoolId, memberId);
   const member = located.record;
   if (!member) return { synced: false };
-  if (actor?.uid !== memberId && !await canActorApprove(schoolId, actor)) return { synced: false };
+  // দায়িত্ব সেভ শুধু নিজের — অন্যের দায়িত্ব অ্যাডমিনও বদলাতে পারবে না।
+  if (actor?.uid !== memberId) return { synced: false };
   const now = new Date().toISOString();
   const clean = cleanForCloud({
     assignments: normalizeAssignments(assignments),

@@ -1,24 +1,28 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Briefcase, Home, Save, Trash2, UserRound } from 'lucide-react';
+import { ArrowLeft, Briefcase, Home, Save, ShieldAlert, Trash2, UserRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useSchoolData } from '../context/SchoolDataContext.jsx';
 import { CLASS_LEVELS, MEMBER_STATUS } from '../utils/constants.js';
 import { useToast } from '../components/ui/Toast.jsx';
 import { Badge, Card, EmptyState, SectionTitle } from '../components/ui/Primitives.jsx';
+import Modal from '../components/ui/Modal.jsx';
 import { Directory } from '../components/onboarding/AuthFormParts.jsx';
 import {
   assignedSubjects,
   canTeacherEditSubject,
   deleteHomework,
+  isSoleAdmin,
   listMemberSchools,
   normalizeAssignments,
   readMember,
   saveHomework,
   setMemberAssignments,
   subscribeClassHomework,
+  subscribeMembers,
   subscribeSchools,
   updateMemberProfile,
+  withdrawApplication,
 } from '../services/database/index.js';
 import TeacherAssignmentsEditor from '../components/teachers/TeacherAssignmentsEditor.jsx';
 import TeacherSubjectMarksForm from '../components/teachers/TeacherSubjectMarksForm.jsx';
@@ -39,17 +43,22 @@ const EMPTY_PROFILE = { name: '', phone: '', designation: '', joiningDate: '', q
 /**
  * শিক্ষকের বিস্তারিত — নামে ক্লিক করলে এখানে আসে।
  *
- * চারটি অংশ:
- * ১. প্রোফাইল — নাম, মোবাইল, পদবি, যোগদানের তারিখ, যোগ্যতা, ঠিকানা
- *    (নিজেরটা নিজে এডিট করে; অন্যেরটা শুধু অনুমোদনকারী)।
- * ২. দায়িত্ব — কোন শ্রেণির কোন বিষয় নেন; যেকোনো সময় বাড়ানো-কমানো যায়।
+ * নিয়ম: যার প্রোফাইল, শুধু তিনিই এতে কাজ করতে পারবেন — এডিট, দায়িত্ব,
+ * রেজাল্ট এন্ট্রি, বাড়ির কাজ — সবই নিজের। অন্য কেউ (অ্যাডমিনসহ) অন্যের
+ * প্রোফাইলে এডিট/এন্ট্রি করতে পারবে না — তবে সব কিছু পড়তে পারবে।
+ *
+ * অংশগুলো:
+ * ১. প্রোফাইল — নাম, মোবাইল, পদবি, যোগদানের তারিখ, যোগ্যতা, ঠিকানা (নিজে এডিট করে)।
+ * ২. দায়িত্ব — "দায়িত্ব সেট করুন" বাটনে ক্লিক করলে পপআপে শ্রেণি-বিষয় বাছা যায়;
+ *    পুরো এডিটর পাতায় খোলা থাকে না। সেভের পর রেজাল্ট এন্ট্রিতে শুধু বাছা বিষয়গুলোই আসে।
  * ৩. রেজাল্ট এন্ট্রি — শ্রেণি বেছে নিলে শুধু নিজের বিষয়গুলো আসে; গাঠনিক ও
  *    সামষ্টিক দুটোই লেখা যায়; নম্বর মূল রেজাল্টেই সংরক্ষণ হয়।
  * ৪. বাড়ির কাজ — নিজের শ্রেণি-বিষয়ে বাড়ির কাজ দেওয়া; শিক্ষার্থীর
  *    প্রোফাইলে দেখাবে পরে, ছাত্র-প্রোফাইলের কাজের সময়।
  *
- * নিজের পাতা হলে ("আমার প্রোফাইল") নিচে "আমার বিদ্যালয়" অংশও থাকে —
- * অন্য বিদ্যালয়ে প্রবেশ, বদলির আবেদন, নতুন বিদ্যালয় তৈরি।
+ * নিজের পাতা হলে ("আমার প্রোফাইল") নিচে আরও থাকে —
+ * "আমার বিদ্যালয়" (অন্য বিদ্যালয়ে প্রবেশ, বদলির আবেদন + বাতিল, নতুন বিদ্যালয় তৈরি)
+ * এবং "অ্যাকাউন্ট ডিলিট করুন" (দায়িত্ব হস্তান্তর করে নিজের অ্যাকাউন্ট সম্পূর্ণ মোছা)।
  */
 export default function TeacherDetailPage({ memberIdProp = null }) {
   const { memberId: paramId } = useParams();
@@ -57,15 +66,16 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
   const navigate = useNavigate();
   const toast = useToast();
   const {
-    user, canApproveTeachers, isSuperAdmin, signInTeacher, applyToSchool,
-    registerTeacher, refreshMembership,
+    user, signInTeacher, applyToSchool,
+    registerTeacher, refreshMembership, deleteOwnAccount,
   } = useAuth();
   const { getStudentsOfClass, marks, setMark, getResultConfig, viewYear, schoolRef } = useSchoolData();
 
   const schoolId = user?.schoolId || '';
   const isSelf = Boolean(memberId && user?.uid && memberId === user.uid);
-  const viewerIsAdmin = Boolean(isSuperAdmin || user?.isFounder || user?.isAdmin);
-  const canManage = Boolean(isSelf || viewerIsAdmin || canApproveTeachers);
+  // নিজের প্রোফাইল ছাড়া অন্য কারো প্রোফাইলে এডিট/এন্ট্রি করা যায় না —
+  // অ্যাডমিনসহ সবাই শুধু পড়তে পারে। এডিট, দায়িত্ব, এন্ট্রি, বাড়ির কাজ — সবই নিজের।
+  const canManage = isSelf;
 
   const [member, setMember] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -74,6 +84,7 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
   const [savingProfile, setSavingProfile] = useState(false);
   const [assignmentsDraft, setAssignmentsDraft] = useState({});
   const [savingAssignments, setSavingAssignments] = useState(false);
+  const [assignmentsModalOpen, setAssignmentsModalOpen] = useState(false);
 
   const loadMember = async () => {
     if (!schoolId || !memberId) {
@@ -106,12 +117,11 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
   }, [schoolId, memberId]);
 
   // ---------- রেজাল্ট এন্ট্রি ----------
-  const entryClasses = useMemo(() => {
-    if (viewerIsAdmin) return CLASS_LEVELS;
-    return CLASS_LEVELS.filter(
-      (level) => (normalizeAssignments(member?.assignments)[level.id] ?? []).length > 0,
-    );
-  }, [viewerIsAdmin, member]);
+  // রেজাল্ট এন্ট্রিতে শুধু এই শিক্ষকের দায়িত্বের শ্রেণিগুলোই আসে — অ্যাডমিন
+  // অন্যের প্রোফাইল দেখলেও এখানে ওই শিক্ষকের বিষয়গুলোই দেখবে, সব বিষয় নয়।
+  const entryClasses = useMemo(() => CLASS_LEVELS.filter(
+    (level) => (normalizeAssignments(member?.assignments)[level.id] ?? []).length > 0,
+  ), [member]);
   const [entryClassId, setEntryClassId] = useState('');
   const [entrySubjectId, setEntrySubjectId] = useState('');
   const [entryTermId, setEntryTermId] = useState('term1');
@@ -127,10 +137,9 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
   const entryConfig = entryClassId ? getResultConfig?.(entryClassId) : null;
   const entrySubjects = useMemo(() => {
     const all = Array.isArray(entryConfig?.subjects) ? entryConfig.subjects : [];
-    if (viewerIsAdmin) return all;
     const ids = assignedSubjects(member?.assignments, entryClassId);
     return all.filter((subject) => ids.includes(subject.id));
-  }, [entryConfig, viewerIsAdmin, member, entryClassId]);
+  }, [entryConfig, member, entryClassId]);
 
   useEffect(() => {
     if (entrySubjects.length && !entrySubjects.some((subject) => subject.id === entrySubjectId)) {
@@ -142,8 +151,9 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
 
   const entryStudents = entryClassId ? (getStudentsOfClass?.(entryClassId) ?? []) : [];
   // নিজের দায়িত্ব নতুন করে সেভ করলে সেশনের পুরনো কপি নয়, নতুন রেকর্ডই মান্য।
-  const permissionUser = isSelf ? { ...(user ?? {}), assignments: member?.assignments } : user;
-  const entryDisabled = !entrySubjectId || !canTeacherEditSubject(permissionUser, entryClassId, entrySubjectId);
+  // অন্যের প্রোফাইলে এন্ট্রি একদমই বন্ধ — শুধু পড়া যাবে।
+  const permissionUser = { ...(user ?? {}), assignments: member?.assignments };
+  const entryDisabled = !entrySubjectId || !isSelf || !canTeacherEditSubject(permissionUser, entryClassId, entrySubjectId);
 
   // ---------- বাড়ির কাজ ----------
   const [hwClassId, setHwClassId] = useState('');
@@ -165,10 +175,9 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
   const hwConfig = hwClassId ? getResultConfig?.(hwClassId) : null;
   const hwSubjects = useMemo(() => {
     const all = Array.isArray(hwConfig?.subjects) ? hwConfig.subjects : [];
-    if (viewerIsAdmin) return all;
     const ids = assignedSubjects(member?.assignments, hwClassId);
     return all.filter((subject) => ids.includes(subject.id));
-  }, [hwConfig, viewerIsAdmin, member, hwClassId]);
+  }, [hwConfig, member, hwClassId]);
 
   useEffect(() => {
     if (hwSubjects.length && !hwSubjects.some((subject) => subject.id === hwSubjectId)) {
@@ -198,6 +207,19 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
   const [addingSchool, setAddingSchool] = useState(false);
   const [newSchoolName, setNewSchoolName] = useState('');
   const [transferSaving, setTransferSaving] = useState(false);
+  const [stayHere, setStayHere] = useState(true);
+  const [deleteHere, setDeleteHere] = useState(false);
+  const [soleAdminHere, setSoleAdminHere] = useState(false);
+  const [withdrawingSchoolId, setWithdrawingSchoolId] = useState('');
+
+  // অ্যাকাউন্ট ডিলিটের অংশ।
+  const [approvedColleagues, setApprovedColleagues] = useState([]);
+  const [soleAdminOther, setSoleAdminOther] = useState(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteReplacementUid, setDeleteReplacementUid] = useState('');
+  const [deleteTransferAdmin, setDeleteTransferAdmin] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   useEffect(() => {
     if (!isSelf || !user?.uid) return;
@@ -211,6 +233,36 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
     }
     return subscribeSchools(directory, (records) => setTransferSchools(Array.isArray(records) ? records.filter(Boolean) : []), () => {});
   }, [isSelf, directory.divisionId, directory.districtId, directory.upazilaId]);
+
+  // এই বিদ্যালয়ে একমাত্র অ্যাডমিন কি না — ছেড়ে যাওয়া ও ডিলিট, দুটোতেই লাগে।
+  useEffect(() => {
+    if (!isSelf || !schoolId || !user?.uid) { setSoleAdminHere(false); return; }
+    let alive = true;
+    isSoleAdmin(schoolId, user.uid).then((value) => { if (alive) setSoleAdminHere(Boolean(value)); }).catch(() => {});
+    return () => { alive = false; };
+  }, [isSelf, schoolId, user?.uid]);
+
+  // ডিলিটের সময় দায়িত্ব হস্তান্তরের জন্য একই বিদ্যালয়ের অনুমোদিত শিক্ষকরা।
+  useEffect(() => {
+    if (!isSelf || !schoolId) return undefined;
+    return subscribeMembers(schoolId, (rows) => {
+      setApprovedColleagues((Array.isArray(rows) ? rows : []).filter((row) => row?.uid && row.uid !== user?.uid && row.status === MEMBER_STATUS.APPROVED && row.isDeleted !== true));
+    }, () => {});
+  }, [isSelf, schoolId, user?.uid]);
+
+  // অন্য কোনো বিদ্যালয়ে একমাত্র অ্যাডমিন কি না (থাকলে ডিলিট আটকে যাবে)।
+  useEffect(() => {
+    if (!isSelf || !user?.uid) return;
+    let alive = true;
+    (async () => {
+      for (const row of mySchools) {
+        if (row.schoolId === schoolId || row.status !== MEMBER_STATUS.APPROVED) continue;
+        if (await isSoleAdmin(row.schoolId, user.uid)) { if (alive) setSoleAdminOther(row); return; }
+      }
+      if (alive) setSoleAdminOther(null);
+    })().catch(() => {});
+    return () => { alive = false; };
+  }, [isSelf, user?.uid, schoolId, mySchools]);
 
   if (loading) {
     return <Card><p className="p-6 text-center text-sm text-slate-500">লোড হচ্ছে…</p></Card>;
@@ -254,14 +306,17 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
     setSavingAssignments(false);
     if (result?.synced === false) {
       toast.error('দায়িত্ব সংরক্ষণ হয়নি; আবার চেষ্টা করুন।');
-      return;
+      return false;
     }
     toast.success('দায়িত্ব সংরক্ষণ হয়েছে');
     await loadMember();
     if (isSelf) refreshMembership?.();
+    return true;
   };
 
-  const saveHomework = async () => {
+  // নাম বদলানো হয়েছে: আগের নামে সার্ভিসের saveHomework-এর সঙ্গে নাম মিলে
+  // গিয়ে নিজেকেই ডাকত (অসীম পুনরাবৃত্তি) — বাড়ির কাজের বাটন কাজ করত না।
+  const handleSaveHomework = async () => {
     if (!hwClassId || !hwSubjectId || !hwTitle.trim()) {
       toast.error('শ্রেণি, বিষয় ও শিরোনাম পূরণ করুন।');
       return;
@@ -295,19 +350,45 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
       toast.error('বিদ্যালয় নির্বাচন করুন।');
       return;
     }
+    const alreadyPending = mySchools.some((row) => row.schoolId === target.id && row.status === MEMBER_STATUS.PENDING);
+    if (alreadyPending) {
+      toast.error('এই বিদ্যালয়ে আবেদন জমা আছে — বাতিল করতে চাইলে উপরের তালিকা থেকে বাতিল করুন।');
+      return;
+    }
+    // এই বিদ্যালয়ে না থাকতে চাইলে — অনুমোদন পেয়ে নতুন বিদ্যালয়ে প্রথম
+    // প্রবেশের সময় এখান থেকে সরে যাওয়া কার্যকর হবে। একমাত্র অ্যাডমিন হলে
+    // সরে যাওয়া হয় না (তিনি এখানেও থেকে যান)।
+    const leavingHere = !stayHere && !soleAdminHere;
     setTransferSaving(true);
     const result = await applyToSchool({
       school: target, uid: user.uid, email: user.email,
       name: member?.name, designation: member?.designation, phone: member?.phone,
       switchSession: false,
+      leaveFromSchoolId: leavingHere ? schoolId : null,
+      leaveDeleteActivities: leavingHere ? deleteHere : false,
     });
     setTransferSaving(false);
     if (result?.ok) {
-      toast.success('আবেদন পাঠানো হয়েছে — ওই বিদ্যালয়ের অ্যাডমিন অনুমোদন দিলে ঢুকতে পারবেন');
+      toast.success(leavingHere
+        ? 'আবেদন পাঠানো হয়েছে — অনুমোদন পেয়ে নতুন বিদ্যালয়ে ঢুকলে এই বিদ্যালয় থেকে সরে যাবেন'
+        : 'আবেদন পাঠানো হয়েছে — ওই বিদ্যালয়ের অ্যাডমিন অনুমোদন দিলে ঢুকতে পারবেন');
       const rows = await listMemberSchools(user.uid);
       setMySchools(rows);
     } else {
       toast.error(result?.message || 'আবেদন হয়নি।');
+    }
+  };
+
+  const handleWithdrawApplication = async (row) => {
+    if (!window.confirm(`"${row.name || row.schoolId}" বিদ্যালয়ে আপনার আবেদনটি বাতিল করবেন?`)) return;
+    setWithdrawingSchoolId(row.schoolId);
+    const result = await withdrawApplication(row.schoolId, user.uid, user);
+    setWithdrawingSchoolId('');
+    if (result?.ok) {
+      toast.success('আবেদন বাতিল করা হয়েছে');
+      setMySchools(await listMemberSchools(user.uid));
+    } else {
+      toast.error('আবেদন বাতিল হয়নি; আবার চেষ্টা করুন।');
     }
   };
 
@@ -336,6 +417,31 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
     const result = await signInTeacher({ school: { id: row.schoolId, name: row.name }, uid: user.uid, email: user.email });
     if (result?.ok) navigate(result.redirectTo || '/dashboard', { replace: true });
     else toast.error(result?.message || 'প্রবেশ করা যায়নি।');
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!deletePassword) { toast.error('পাসওয়ার্ড লিখুন।'); return; }
+    if (soleAdminHere && !deleteReplacementUid) { toast.error('একমাত্র অ্যাডমিন হিসেবে ডিলিট করতে হলে দায়িত্ব হস্তান্তর করতে হবে।'); return; }
+    if (!window.confirm('আপনার অ্যাকাউন্ট স্থায়ীভাবে মুছে যাবে — নিশ্চিত তো?')) return;
+    setDeletingAccount(true);
+    const result = await deleteOwnAccount({
+      replacementUid: deleteReplacementUid || null,
+      transferAdmin: Boolean(deleteReplacementUid && (deleteTransferAdmin || soleAdminHere)),
+      password: deletePassword,
+    });
+    setDeletingAccount(false);
+    if (!result?.ok) {
+      if (result?.reason === 'wrong-password') toast.error('পাসওয়ার্ড ভুল হয়েছে।');
+      else if (result?.reason === 'sole-admin') toast.error(`"${result.schoolName || ''}" বিদ্যালয়ে আপনি একমাত্র অ্যাডমিন — আগে অন্য কাউকে অ্যাডমিন বানান।`);
+      else if (result?.reason === 'transfer-failed') toast.error('দায়িত্ব হস্তান্তর হয়নি; আবার চেষ্টা করুন।');
+      else if (result?.reason === 'archive-failed') toast.error('সংরক্ষণাগারে জমা হয়নি — ডিলিট করা হয়নি; আবার চেষ্টা করুন।');
+      else toast.error('অ্যাকাউন্ট ডিলিট হয়নি; আবার চেষ্টা করুন।');
+      return;
+    }
+    toast.success(result.authDeleted
+      ? 'অ্যাকাউন্ট ডিলিট হয়েছে'
+      : 'অ্যাকাউন্ট ডিলিট হয়েছে — সাইন-ইন অ্যাকাউন্ট মুছতে আবার লগইন করে চেষ্টা করুন');
+    navigate('/', { replace: true });
   };
 
   const inputClass = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800';
@@ -433,21 +539,19 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
       <Card>
         <div className="p-4">
           <SectionTitle hint="যে শ্রেণির যে বিষয় নেন">শ্রেণি ও বিষয়ের দায়িত্ব</SectionTitle>
-          {canManage ? (
-            <>
-              <TeacherAssignmentsEditor assignments={assignmentsDraft} onChange={setAssignmentsDraft} getResultConfig={getResultConfig} />
-              <button type="button" disabled={savingAssignments} onClick={saveAssignments} className="mt-3 inline-flex items-center gap-1 rounded-lg bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:opacity-50">
-                <Save size={14} /> {savingAssignments ? 'সংরক্ষণ হচ্ছে…' : 'দায়িত্ব সংরক্ষণ করুন'}
-              </button>
-            </>
+          <p className="text-sm text-slate-700 dark:text-slate-300">
+            {(Object.entries(normalizeAssignments(member.assignments)).map(([classId, subjects]) => {
+              const level = CLASS_LEVELS.find((item) => item.id === classId);
+              const names = (getResultConfig?.(classId)?.subjects ?? []).filter((subject) => subjects.includes(subject.id)).map((subject) => subject.name);
+              return `${level?.name ?? classId}: ${names.join(', ') || '—'}`;
+            }).join(' • ')) || 'কোনো দায়িত্ব সেভ করা নেই।'}
+          </p>
+          {isSelf ? (
+            <button type="button" onClick={() => { setAssignmentsDraft(normalizeAssignments(member.assignments)); setAssignmentsModalOpen(true); }} className="mt-3 rounded-lg bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800">
+              দায়িত্ব সেট করুন
+            </button>
           ) : (
-            <p className="text-sm text-slate-500">
-              {(Object.entries(normalizeAssignments(member.assignments)).map(([classId, subjects]) => {
-                const level = CLASS_LEVELS.find((item) => item.id === classId);
-                const names = (getResultConfig?.(classId)?.subjects ?? []).filter((subject) => subjects.includes(subject.id)).map((subject) => subject.name);
-                return `${level?.name ?? classId}: ${names.join(', ') || '—'}`;
-              }).join(' • ')) || 'কোনো দায়িত্ব সেভ করা নেই।'}
-            </p>
+            <p className="mt-2 text-xs text-slate-500">দায়িত্ব বদলাতে পারে শুধু এই শিক্ষক নিজে।</p>
           )}
         </div>
       </Card>
@@ -493,10 +597,14 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
                 ) : (
                   <p className="text-sm text-slate-500">এই শ্রেণিতে কোনো বিষয়ের দায়িত্ব নেই।</p>
                 )}
-                <p className="mt-2 text-xs text-slate-500">
-                  চাইলে মেইন রেজাল্ট পাতায় গিয়েও সরাসরি এন্ট্রি দিতে পারবেন — সেখানেও শুধু নিজের বিষয়ের ঘরেই লিখতে পারবেন।
-                  {' '}<Link to="/results" className="font-bold text-brand-700 hover:underline">মেইন রেজাল্ট →</Link>
-                </p>
+                {isSelf ? (
+                  <p className="mt-2 text-xs text-slate-500">
+                    চাইলে মেইন রেজাল্ট পাতায় গিয়েও সরাসরি এন্ট্রি দিতে পারবেন — সেখানেও শুধু নিজের বিষয়ের ঘরেই লিখতে পারবেন।
+                    {' '}<Link to="/results" className="font-bold text-brand-700 hover:underline">মেইন রেজাল্ট →</Link>
+                  </p>
+                ) : (
+                  <p className="mt-2 text-xs text-slate-500">এই শিক্ষকের দায়িত্বের বিষয়গুলো দেখছেন — এডিট করতে পারবেন শুধু তিনি নিজে।</p>
+                )}
               </>
             )}
           </div>
@@ -539,7 +647,7 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
                         <label className={labelClass}>জমা দেওয়ার তারিখ (ঐচ্ছিক)</label>
                         <input type="date" className={inputClass} value={hwDueDate} onChange={(event) => setHwDueDate(event.target.value)} />
                       </div>
-                      <button type="button" disabled={hwSaving || !hwTitle.trim()} onClick={saveHomework} className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:opacity-50">
+                      <button type="button" disabled={hwSaving || !hwTitle.trim()} onClick={handleSaveHomework} className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:opacity-50">
                         {hwSaving ? 'সংরক্ষণ হচ্ছে…' : 'বাড়ির কাজ দিন'}
                       </button>
                     </div>
@@ -551,7 +659,7 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
                   <ul className="space-y-2">
                     {hwList.map((item) => {
                       const subjectName = (hwConfig?.subjects ?? []).find((subject) => subject.id === item.subjectId)?.name || '';
-                      const canDelete = viewerIsAdmin || item.givenBy?.uid === user?.uid;
+                      const canDelete = isSelf && item.givenBy?.uid === user?.uid;
                       return (
                         <li key={item.id} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
                           <div className="flex items-start justify-between gap-2">
@@ -601,6 +709,10 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
                       <button type="button" onClick={() => handleSwitchSchool(row)} className="rounded-lg bg-brand-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-800">
                         প্রবেশ করুন
                       </button>
+                    ) : row.status === MEMBER_STATUS.PENDING ? (
+                      <button type="button" disabled={withdrawingSchoolId === row.schoolId} onClick={() => handleWithdrawApplication(row)} className="rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:text-rose-300">
+                        {withdrawingSchoolId === row.schoolId ? 'বাতিল হচ্ছে…' : 'আবেদন বাতিল করুন'}
+                      </button>
                     ) : null}
                   </li>
                 );
@@ -624,6 +736,25 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
                   setNewName={setNewSchoolName}
                 />
               </div>
+              <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm">
+                <input type="checkbox" checked={stayHere} onChange={(event) => setStayHere(event.target.checked)} className="mt-0.5 h-4 w-4 accent-brand-700" />
+                <span>এই বিদ্যালয়েও থাকতে চাই — দুটো বিদ্যালয়েই কাজ করব</span>
+              </label>
+              {!stayHere && soleAdminHere ? (
+                <p className="mt-2 rounded-lg bg-amber-50 p-2.5 text-xs leading-5 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                  এই বিদ্যালয়ে আর কোনো অ্যাডমিন নেই — তাই অনুমোদনের পরেও আপনি এখানে কার্যক্রম চালিয়ে যাবেন। টিক দেওয়ার দরকার নেই।
+                </p>
+              ) : !stayHere ? (
+                <>
+                  <p className="mt-2 rounded-lg bg-rose-50 p-2.5 text-xs leading-5 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+                    সতর্কতা: অনুমোদন পেয়ে নতুন বিদ্যালয়ে প্রবেশ করলেই আপনি এই বিদ্যালয় ছেড়ে যাচ্ছেন — এখানকার সদস্যতা শেষ হয়ে যাবে (অ্যাডমিন চাইলে পরে ফিরিয়ে আনতে পারবে)।
+                  </p>
+                  <label className="mt-2 flex cursor-pointer items-start gap-2 text-sm">
+                    <input type="checkbox" checked={deleteHere} onChange={(event) => setDeleteHere(event.target.checked)} className="mt-0.5 h-4 w-4 accent-rose-600" />
+                    <span>এই বিদ্যালয়ের সদস্যতা সম্পূর্ণ মুছে দিন (ফেরানো যাবে না)</span>
+                  </label>
+                </>
+              ) : null}
               <div className="mt-3 flex flex-wrap gap-2">
                 {addingSchool ? (
                   <button type="button" disabled={transferSaving || !newSchoolName.trim()} onClick={handleCreateSchool} className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:opacity-50">
@@ -647,6 +778,85 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
           </div>
         </Card>
       ) : null}
+
+      {/* ---------- অ্যাকাউন্ট ডিলিট করুন (নিজের পাতায়) ---------- */}
+      {isSelf ? (
+        <Card>
+          <div className="p-4">
+            <SectionTitle hint="স্থায়ী — ফেরানো যায় না">অ্যাকাউন্ট ডিলিট করুন</SectionTitle>
+            <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
+              চাকরি ছেড়ে দিলে নিজের অ্যাকাউন্ট সম্পূর্ণ মুছে ফেলতে পারবেন। আপনার সব তথ্য Firebase-এর <strong>ডিলিট ইউজার</strong> সংরক্ষণাগারে জমা থাকবে; মূল জায়গা থেকে মুছে যাবে এবং Firebase সাইন-ইন থেকেও রিমুভ হয়ে যাবে। পরে চাইলে নতুন করে অ্যাকাউন্ট খুলতে পারবেন — পুরনো ডাটার সঙ্গে কোনো সম্পর্ক থাকবে না।
+            </p>
+            {soleAdminOther ? (
+              <p className="mt-3 rounded-lg bg-rose-50 p-2.5 text-xs leading-5 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+                "{soleAdminOther.name || soleAdminOther.schoolId}" বিদ্যালয়ে আপনি একমাত্র অ্যাডমিন — আগে সেখানে অন্য কাউকে অ্যাডমিন বানান, তারপর অ্যাকাউন্ট ডিলিট করতে পারবেন।
+              </p>
+            ) : null}
+            {!deleteOpen ? (
+              <button type="button" disabled={Boolean(soleAdminOther)} onClick={() => setDeleteOpen(true)} className="mt-3 inline-flex items-center gap-1 rounded-lg border border-rose-300 px-4 py-2 text-sm font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:text-rose-300">
+                <Trash2 size={14} /> অ্যাকাউন্ট ডিলিট করুন
+              </button>
+            ) : (
+              <div className="mt-3 space-y-3 rounded-xl border border-rose-200 p-3 dark:border-rose-800">
+                <p className="flex items-center gap-1.5 text-xs font-bold text-rose-700 dark:text-rose-300"><ShieldAlert size={14} /> এই কাজটি স্থায়ী। নিশ্চিত হয়ে পাসওয়ার্ড দিয়ে ডিলিট করুন।</p>
+                <div>
+                  <label className={labelClass}>দায়িত্ব হস্তান্তর করবেন যাকে (ঐচ্ছিক — নতুন শিক্ষক এলে)</label>
+                  <select className={inputClass} value={deleteReplacementUid} onChange={(event) => { setDeleteReplacementUid(event.target.value); if (!event.target.value) setDeleteTransferAdmin(false); }}>
+                    <option value="">কাউকে হস্তান্তর করব না</option>
+                    {approvedColleagues.map((row) => (
+                      <option key={row.uid} value={row.uid}>{row.name || row.uid}{row.designation ? ` — ${row.designation}` : ''}</option>
+                    ))}
+                  </select>
+                </div>
+                {deleteReplacementUid ? (
+                  <label className="flex cursor-pointer items-start gap-2 text-sm">
+                    <input type="checkbox" checked={deleteTransferAdmin || soleAdminHere} disabled={soleAdminHere} onChange={(event) => setDeleteTransferAdmin(event.target.checked)} className="mt-0.5 h-4 w-4 accent-rose-600" />
+                    <span>অ্যাডমিনের দায়িত্বও হস্তান্তর করুন{soleAdminHere ? ' (আপনি একমাত্র অ্যাডমিন — বাধ্যতামূলক)' : ''}</span>
+                  </label>
+                ) : null}
+                {soleAdminHere && !deleteReplacementUid ? (
+                  <p className="rounded-lg bg-amber-50 p-2.5 text-xs leading-5 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                    আপনি এই বিদ্যালয়ের একমাত্র অ্যাডমিন — ডিলিট করতে হলে উপরে একজন শিক্ষক বেছে দায়িত্ব হস্তান্তর করতে হবে।
+                  </p>
+                ) : null}
+                <div>
+                  <label className={labelClass}>আপনার পাসওয়ার্ড (নিশ্চিত করতে)</label>
+                  <input type="password" className={inputClass} value={deletePassword} onChange={(event) => setDeletePassword(event.target.value)} placeholder="লগইনের পাসওয়ার্ড" autoComplete="current-password" />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={deletingAccount || !deletePassword || (soleAdminHere && !deleteReplacementUid)} onClick={handleDeleteAccount} className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50">
+                    {deletingAccount ? 'ডিলিট হচ্ছে…' : 'হ্যাঁ, স্থায়ীভাবে ডিলিট করুন'}
+                  </button>
+                  <button type="button" onClick={() => { setDeleteOpen(false); setDeletePassword(''); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold dark:border-slate-600">
+                    বাতিল
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </Card>
+      ) : null}
+
+      {/* দায়িত্ব সেট করার পপআপ — পুরো এডিটর পাতায় খোলা থাকে না। */}
+      <Modal
+        open={assignmentsModalOpen}
+        onClose={() => setAssignmentsModalOpen(false)}
+        title="শ্রেণি ও বিষয়ের দায়িত্ব"
+        subtitle="যে শ্রেণির যে বিষয় নেন, সেটা বেছে সংরক্ষণ করুন — রেজাল্ট এন্ট্রিতে শুধু এই বিষয়গুলোই আসবে।"
+        size="lg"
+        footer={(
+          <>
+            <button type="button" onClick={() => setAssignmentsModalOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold dark:border-slate-600">
+              বাতিল
+            </button>
+            <button type="button" disabled={savingAssignments} onClick={async () => { if (await saveAssignments()) setAssignmentsModalOpen(false); }} className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:opacity-50">
+              {savingAssignments ? 'সংরক্ষণ হচ্ছে…' : 'সংরক্ষণ করুন'}
+            </button>
+          </>
+        )}
+      >
+        <TeacherAssignmentsEditor assignments={assignmentsDraft} onChange={setAssignmentsDraft} getResultConfig={getResultConfig} />
+      </Modal>
 
       <p className="flex items-center gap-1.5 text-xs text-slate-400">
         <Home size={12} /> এই পাতার সব তথ্য মূল ডাটাবেসেই সংরক্ষণ হয়।
