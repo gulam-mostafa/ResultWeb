@@ -165,7 +165,8 @@ export default function ResultsPage() {
 
   // ---------- গাঠনিক পারসেন্ট (এই শ্রেণি + প্রান্তিক, সব শিক্ষার্থী) ----------
   // পারসেন্ট শুধু এখানেই সেট করা যায়; অ্যাক্টিভিটি পেজে এর কোনো কার্ড নেই।
-  // অটো কমানো হয় না — সংখ্যা না বসালে ১০০% ধরা হয় (কোনো পরিবর্তন নেই)।
+  // সংখ্যাটা কমানোর হার — ৫০ লিখলে অর্ধেক হয়, ১০০ লিখলে ০ হয়।
+  // অটো কমানো হয় না — সংখ্যা না বসালে কোনো পরিবর্তন নেই।
   const [percentInput, setPercentInput] = useState('');
   const [savingPercent, setSavingPercent] = useState(false);
   const termPercent = useMemo(() => {
@@ -182,8 +183,8 @@ export default function ResultsPage() {
     const termId = activeTab.termId;
     if (!termId || percentLocked || savingPercent) return;
     const percent = toActivityMark(percentInput);
-    if (percent === null || percent <= 0 || percent > 200) {
-      toast.error('১ থেকে ২০০-এর মধ্যে পারসেন্ট দিন।');
+    if (percent === null || percent < 0 || percent > 100) {
+      toast.error('০ থেকে ১০০-এর মধ্যে পারসেন্ট দিন।');
       return;
     }
     setSavingPercent(true);
@@ -770,8 +771,8 @@ export default function ResultsPage() {
               type="text"
               inputMode="decimal"
               className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-bold dark:border-slate-600 dark:bg-slate-800"
-              placeholder="১০০"
-              aria-label="গাঠনিক পারসেন্ট"
+              placeholder="০"
+              aria-label="গাঠনিক পারসেন্ট — কত কমবে"
               value={percentInput}
               disabled={percentLocked}
               onChange={(event) => setPercentInput(event.target.value)}
@@ -796,8 +797,8 @@ export default function ResultsPage() {
             ) : null}
             <span className="text-xs text-slate-500">
               {termPercent !== null
-                ? `এই প্রান্তিকে সব শিক্ষার্থীর গাঠনিক নম্বর ${toBanglaNumber(termPercent)}% হারে হিসাব হচ্ছে।`
-                : 'এই প্রান্তিকের সব শিক্ষার্থীর গাঠনিক নম্বরে এই পারসেন্ট প্রযোজ্য হবে (১০০% মানে কোনো পরিবর্তন নেই)।'}
+                ? `এই প্রান্তিকে সব শিক্ষার্থীর গাঠনিক নম্বর ${toBanglaNumber(termPercent)}% কমে হিসাব হচ্ছে।`
+                : 'কত পারসেন্ট কমবে লিখুন — ৫০ লিখলে অর্ধেক হবে, ১০০ লিখলে ০ হবে (০ মানে কোনো পরিবর্তন নেই)।'}
             </span>
           </div>
         ) : null}

@@ -102,12 +102,13 @@ export function activityTotalsByStudent(activities) {
 }
 
 /**
- * প্রযোজ্য পারসেন্ট — শিক্ষকের সেট করা মান থাকলে সেটাই, নইলে ১০০%।
- * অটো কমানো হয় না: পারসেন্ট শুধু রেজাল্টের মূল পেজে শিক্ষক নিজে সেট করেন।
+ * প্রযোজ্য পারসেন্ট — সংরক্ষিত সংখ্যাটা কত পারসেন্ট *কমবে* তা বোঝায়।
+ * ৫০ লিখলে অর্ধেক হয় (৩০ → ১৫), ১০০ লিখলে ০ হয়, ০ লিখলে কোনো
+ * পরিবর্তন নেই। সংখ্যা না থাকলে ১০০% (অটো কমানো হয় না)।
  */
 export function appliedScalePercent({ manualPercent }) {
-  const manual = Number(manualPercent);
-  if (Number.isFinite(manual) && manual > 0) return round2(manual);
+  const reduction = Number(manualPercent);
+  if (Number.isFinite(reduction) && reduction >= 0 && reduction <= 100) return round2(100 - reduction);
   return 100;
 }
 
@@ -128,6 +129,7 @@ export function effectiveFormative({ rawFormative, activityTotal, scalePercent, 
 /** রেজাল্ট কনফিগ থেকে ম্যানুয়াল পারসেন্ট (`activityScale`) পড়া।
  * আগে শ্রেণি+প্রান্তিকের একক মান (`activityScale[termId]` — রেজাল্ট পেজে
  * সেট করা), না থাকলে পুরনো বিষয়ভিত্তিক মান (`activityScale[subjectId][termId]`)।
+ * সংখ্যাটা কমানোর হার (৫০ = অর্ধেক কমবে, ১০০ = ০ হবে)।
  */
 export function manualScalePercent(config, subjectId, termId) {
   const scale = config?.activityScale ?? {};

@@ -398,16 +398,21 @@ export default function SpreadsheetMarksGrid({
     });
   };
 
-  const valueOf = (student, field) => {
+  const valueOf = (student, field, entry) => {
     const key = cellKey(student.id, field.key);
     if (Object.prototype.hasOwnProperty.call(drafts, key)) return drafts[key];
+    // গাঠনিক ঘরে কার্যকর নম্বর দেখায় (মূল + অ্যাক্টিভিটি, পারসেন্টে স্কেল করা,
+    // পূর্ণমানে আটকানো) — এটাই ফলাফলে ধরা হয়। অন্য ঘরে কাঁচা নম্বরই দেখায়।
+    if (field.component === 'formative' && entry?.formative !== null && entry?.formative !== undefined) {
+      return displayValue(entry.formative);
+    }
     return displayValue(marks?.[student.id]?.[field.key]?.[termForTab]);
   };
 
   const renderInput = (student, field) => {
     const key = cellKey(student.id, field.key);
     const entry = entries?.[student.id]?.[field.subjectId];
-    const value = valueOf(student, field);
+    const value = valueOf(student, field, entry);
     const blank = value === '' || value === null || value === undefined;
     // The displayed value is Bangla ("৫০") — convert back before judging
     // it, otherwise every Bangla mark looked invalid (red) while typing.
@@ -428,27 +433,47 @@ export default function SpreadsheetMarksGrid({
       invalid,
     });
     const groupStyle = GROUP_STYLE[field.component] ?? GROUP_STYLE.single;
+    // অ্যাক্টিভিটি গাঠনিকের সাথেই যোগ হয় — মূল ঘরে (+৫) চিহ্ন দেখিয়ে দেওয়া
+    // হয়, যাতে যোগটা চোখে পড়ে (মোট কলামে হিসাবটা আগে থেকেই ধরা থাকে)।
+    const activityAdded = field.component === 'formative'
+      ? Number(entry?.activityTotal)
+      : NaN;
+    const activityBadge = Number.isFinite(activityAdded) && activityAdded !== 0
+      ? (
+        <span
+          className={clsx('shrink-0 text-[10px] font-bold', activityAdded > 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300')}
+          title={`অ্যাক্টিভিটি: ${activityAdded > 0 ? '+' : ''}${toBanglaNumber(activityAdded)}`}
+        >
+          {activityAdded > 0 ? `+${toBanglaNumber(activityAdded)}` : toBanglaNumber(activityAdded)}
+        </span>
+      )
+      : null;
     return (
-      <input
-        data-grid="true"
-        data-grid-key={key}
-        data-group={field.component === 'formative' || field.component === 'summative' ? field.component : 'single'}
-        aria-label={`${student.name}, ${field.label}`}
-        disabled={cellDisabled}
-        type="text"
-        inputMode="decimal"
-        className={clsx('mark-cell min-w-0 flex-1', groupStyle.input, tone, invalid && 'mark-cell-invalid')}
-        value={value}
-        onFocus={(event) => {
-          editingKey.current = key;
-          if (!Object.prototype.hasOwnProperty.call(draftsRef.current, key)) {
-            changeDraft(key, event.currentTarget.value);
-          }
-        }}
-        onChange={(event) => changeDraft(key, event.target.value)}
-        onBlur={(event) => commitCell(student.id, field.key, event.currentTarget.value)}
-        onKeyDown={move}
-      />
+      <span className="flex min-w-0 flex-1 items-center gap-1">
+        <input
+          data-grid="true"
+          data-grid-key={key}
+          data-group={field.component === 'formative' || field.component === 'summative' ? field.component : 'single'}
+          aria-label={`${student.name}, ${field.label}`}
+          disabled={cellDisabled}
+          type="text"
+          inputMode="decimal"
+          className={clsx('mark-cell min-w-0 flex-1', groupStyle.input, tone, invalid && 'mark-cell-invalid')}
+          value={value}
+          onFocus={(event) => {
+            editingKey.current = key;
+            if (!Object.prototype.hasOwnProperty.call(draftsRef.current, key)) {
+              // এডিটের সময় কাঁচা নম্বরটাই বসে (দেখানো কার্যকর নম্বর নয়) —
+              // নইলে কার্যকর নম্বরটাই কাঁচা হিসেবে সেভ হয়ে যেত।
+              changeDraft(key, displayValue(marks?.[student.id]?.[field.key]?.[termForTab]));
+            }
+          }}
+          onChange={(event) => changeDraft(key, event.target.value)}
+          onBlur={(event) => commitCell(student.id, field.key, event.currentTarget.value)}
+          onKeyDown={move}
+        />
+        {activityBadge}
+      </span>
     );
   };
 
