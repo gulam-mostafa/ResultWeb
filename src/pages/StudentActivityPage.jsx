@@ -46,16 +46,16 @@ const formatDate = (value) => {
  * - এই নম্বর মূল রেজাল্টের গাঠনিকের সাথে যোগ হয়; ঋণাত্মক হলে বিয়োগ হয়।
  * - প্রতিটা অ্যাক্টিভিটির নাম থাকে (যেমন বাড়ির কাজ, পড়া শেখা) — নামটা
  *   রেজাল্টে দেখায় না, শুধু এখানে (পরে দেখা ও মোছা যায়)।
- * - গাঠনিকের পূর্ণমান (৩০) ছাড়ালে পারসেন্টে কমে ৩০ হয় — অটো, আর উপরে
- *   লেখা থাকে কত পারসেন্ট কমছে; শিক্ষক চাইলে পারসেন্ট নিজে সেট করতে পারে
- *   (কমানো বা বাড়ানো — দুটোই)।
+ * - গাঠনিকের পূর্ণমান (৩০) ছাড়ালে ৩০-এ আটকে যায়। পারসেন্ট এখানে নয় —
+ *   রেজাল্টের মূল পেজে শিক্ষক একটা সংখ্যা বসালে সব শিক্ষার্থীর গাঠনিক
+ *   নম্বর সেই হারে হিসাব হয় (অটো কমানো হয় না)।
  */
 export default function StudentActivityPage() {
   const { user } = useAuth();
   const toast = useToast();
   const {
     schoolId, schoolRef, viewYear, isReadOnly, isClassLocked,
-    getStudentsOfClass, getResultConfig, getActivityScale, saveResultConfig,
+    getStudentsOfClass, getResultConfig,
   } = useSchoolData();
 
   const [member, setMember] = useState(null);
@@ -70,9 +70,7 @@ export default function StudentActivityPage() {
   const [selectiveValue, setSelectiveValue] = useState('১');
   const [activities, setActivities] = useState([]);
   const [expandedId, setExpandedId] = useState('');
-  const [percentInput, setPercentInput] = useState('');
   const [saving, setSaving] = useState(false);
-  const [savingPercent, setSavingPercent] = useState(false);
   const bulkTableRef = useRef(null);
 
   const isAdmin = Boolean(user?.isSuperAdmin || user?.isFounder || user?.isAdmin);
@@ -168,7 +166,6 @@ export default function StudentActivityPage() {
     return subscribeSubjectActivities(schoolRef, viewYear, termId, classId, subjectId, setActivities);
   }, [schoolRef, viewYear, termId, classId, subjectId]);
 
-  const scaleInfo = getActivityScale(classId, subjectId, termId);
   const locked = Boolean(isReadOnly || (classId && typeof isClassLocked === 'function' && isClassLocked(classId)));
   const canSave = Boolean(subjectId && students.length && !locked);
 
@@ -210,10 +207,6 @@ export default function StudentActivityPage() {
 
   const saveBulk = async () => {
     if (!canSave || saving) return;
-    if (!activityName.trim()) {
-      toast.error('অ্যাক্টিভিটির নাম লিখুন (যেমন: বাড়ির কাজ)।');
-      return;
-    }
     const marks = collectRows();
     if (!Object.keys(marks).length) {
       toast.error('কোনো শিক্ষার্থীর নম্বর দেওয়া হয়নি।');
@@ -240,10 +233,6 @@ export default function StudentActivityPage() {
 
   const saveSelective = async () => {
     if (!canSave || saving) return;
-    if (!activityName.trim()) {
-      toast.error('অ্যাক্টিভিটির নাম লিখুন (যেমন: পড়া শেখা)।');
-      return;
-    }
     if (!selectedIds.length) {
       toast.error('কোনো শিক্ষার্থী সিলেক্ট করা হয়নি।');
       return;
@@ -275,7 +264,7 @@ export default function StudentActivityPage() {
 
   const removeActivity = async (activity) => {
     if (!activity?.id || saving) return;
-    if (!window.confirm(`"${activity.name}" অ্যাক্টিভিটিটি মুছে ফেলবেন? এর নম্বরগুলো মূল রেজাল্ট থেকে সরে যাবে।`)) return;
+    if (!window.confirm(`"${activity.name || 'নাম ছাড়া অ্যাক্টিভিটি'}" অ্যাক্টিভিটিটি মুছে ফেলবেন? এর নম্বরগুলো মূল রেজাল্ট থেকে সরে যাবে।`)) return;
     const sectionIds = [...new Set(Object.keys(activity.marks ?? {}).map((id) => studentById.get(id)?.section).filter(Boolean))];
     setSaving(true);
     try {
@@ -289,58 +278,6 @@ export default function StudentActivityPage() {
       toast.success('অ্যাক্টিভিটি মোছা হয়েছে।');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const savePercent = async () => {
-    if (!classId || !subjectId || !termId || locked || savingPercent) return;
-    const percent = toActivityMark(percentInput);
-    if (percent === null || percent <= 0 || percent > 200) {
-      toast.error('১ থেকে ২০০-এর মধ্যে পারসেন্ট দিন।');
-      return;
-    }
-    setSavingPercent(true);
-    try {
-      const base = getResultConfig(classId);
-      const next = {
-        ...base,
-        activityScale: {
-          ...(base?.activityScale ?? {}),
-          [subjectId]: { ...(base?.activityScale?.[subjectId] ?? {}), [termId]: percent },
-        },
-      };
-      const result = await saveResultConfig(classId, next);
-      if (result?.synced === false) {
-        toast.error('পারসেন্ট সংরক্ষণ হয়নি — আবার চেষ্টা করুন।');
-        return;
-      }
-      toast.success('পারসেন্ট সংরক্ষণ হয়েছে।');
-      setPercentInput('');
-    } finally {
-      setSavingPercent(false);
-    }
-  };
-
-  const clearPercent = async () => {
-    if (!classId || !subjectId || !termId || locked || savingPercent) return;
-    setSavingPercent(true);
-    try {
-      const base = getResultConfig(classId);
-      const scale = { ...(base?.activityScale ?? {}) };
-      if (scale[subjectId]) {
-        const perTerm = { ...scale[subjectId] };
-        delete perTerm[termId];
-        if (Object.keys(perTerm).length) scale[subjectId] = perTerm;
-        else delete scale[subjectId];
-      }
-      const result = await saveResultConfig(classId, { ...base, activityScale: scale });
-      if (result?.synced === false) {
-        toast.error('অটো করা যায়নি — আবার চেষ্টা করুন।');
-        return;
-      }
-      toast.success('পারসেন্ট অটো করা হয়েছে।');
-    } finally {
-      setSavingPercent(false);
     }
   };
 
@@ -412,62 +349,11 @@ export default function StudentActivityPage() {
         ) : null}
       </Card>
 
-      {subject && canSave ? (
-        <Card>
-          <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
-            গাঠনিক পূর্ণমান {toBanglaNumber(subject.formativeFull ?? 30)}
-            {scaleInfo ? (
-              <>
-                {' '}• সর্বোচ্চ মোট {toBanglaNumber(scaleInfo.maxRaw)}
-                {' '}• পারসেন্ট {toBanglaNumber(scaleInfo.percent)}%
-                {' '}({scaleInfo.mode === 'manual' ? 'শিক্ষকের সেট করা' : 'অটো'})
-                {scaleInfo.percent < 100 ? ` — ${toBanglaNumber(100 - scaleInfo.percent)}% কমানো হয়েছে` : null}
-                {scaleInfo.percent > 100 ? ` — ${toBanglaNumber(scaleInfo.percent - 100)}% বাড়ানো হয়েছে` : null}
-              </>
-            ) : (
-              <> • এখনো কোনো অ্যাক্টিভিটি নেই — পারসেন্ট ১০০%</>
-            )}
-          </p>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              inputMode="decimal"
-              className={`${inputClass} w-28`}
-              placeholder="পারসেন্ট"
-              aria-label="পারসেন্ট সেট করুন"
-              value={percentInput}
-              disabled={locked}
-              onChange={(event) => setPercentInput(event.target.value)}
-            />
-            <button
-              type="button"
-              disabled={locked || savingPercent}
-              onClick={savePercent}
-              className="rounded-lg bg-brand-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
-            >
-              পারসেন্ট সেট করুন
-            </button>
-            {scaleInfo?.mode === 'manual' ? (
-              <button
-                type="button"
-                disabled={locked || savingPercent}
-                onClick={clearPercent}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:border-brand-400 dark:border-slate-600 dark:text-slate-200"
-              >
-                অটো করুন
-              </button>
-            ) : null}
-            <span className="text-xs text-slate-500">
-              শ্রেণির নম্বর খুব কম হলে পারসেন্ট বাড়িয়েও দেওয়া যায় (১–২০০)।
-            </span>
-          </div>
-        </Card>
-      ) : null}
 
       {subject && canSave ? (
         <Card>
           <label className="flex flex-col gap-1 text-xs font-bold text-slate-500">
-            অ্যাক্টিভিটির নাম
+            অ্যাক্টিভিটির নাম (ঐচ্ছিক)
             <input
               type="text"
               className={inputClass}
@@ -620,7 +506,7 @@ export default function StudentActivityPage() {
                 <li key={activity.id} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-sm font-bold">{activity.name}</p>
+                      <p className="text-sm font-bold">{activity.name || 'নাম ছাড়া অ্যাক্টিভিটি'}</p>
                       <p className="mt-0.5 text-xs text-slate-500">
                         {formatDate(activity.date)}
                         {activity.createdBy?.name ? ` • দিয়েছেন: ${activity.createdBy.name}` : ''}

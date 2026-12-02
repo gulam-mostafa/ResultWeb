@@ -24,6 +24,7 @@ import AIRemarkModal from '../components/results/AIRemarkModal.jsx';
 import Spinner from '../components/ui/Spinner.jsx';
 import { useToast } from '../components/ui/Toast.jsx';
 import { canTeacherEditSubject } from '../services/database/teacherAssignmentService.js';
+import { toActivityMark } from '../services/database/activityService.js';
 import ResultMarksheetA4 from '../components/documents/ResultMarksheetA4.jsx';
 import AutoPromotionModal from '../components/students/AutoPromotionModal.jsx';
 import StudentDetailsModal from '../components/students/StudentDetailsModal.jsx';
@@ -162,6 +163,61 @@ export default function ResultsPage() {
     [getResultConfig, classId],
   );
 
+  // ---------- গাঠনিক পারসেন্ট (এই শ্রেণি + প্রান্তিক, সব শিক্ষার্থী) ----------
+  // পারসেন্ট শুধু এখানেই সেট করা যায়; অ্যাক্টিভিটি পেজে এর কোনো কার্ড নেই।
+  // অটো কমানো হয় না — সংখ্যা না বসালে ১০০% ধরা হয় (কোনো পরিবর্তন নেই)।
+  const [percentInput, setPercentInput] = useState('');
+  const [savingPercent, setSavingPercent] = useState(false);
+  const termPercent = useMemo(() => {
+    const termId = activeTab.termId;
+    if (!termId) return null;
+    const value = Number(config?.activityScale?.[termId]);
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }, [config, activeTab.termId]);
+  const percentLocked = Boolean(isReadOnly || isClassLocked(classId));
+  useEffect(() => {
+    setPercentInput(termPercent !== null ? String(termPercent) : '');
+  }, [classId, activeTab.termId, termPercent]);
+  const saveTermPercent = async () => {
+    const termId = activeTab.termId;
+    if (!termId || percentLocked || savingPercent) return;
+    const percent = toActivityMark(percentInput);
+    if (percent === null || percent <= 0 || percent > 200) {
+      toast.error('১ থেকে ২০০-এর মধ্যে পারসেন্ট দিন।');
+      return;
+    }
+    setSavingPercent(true);
+    try {
+      const result = await saveResultConfig(classId, {
+        ...config,
+        activityScale: { ...(config?.activityScale ?? {}), [termId]: percent },
+      });
+      if (result?.synced === false) {
+        toast.error('পারসেন্ট সংরক্ষণ হয়নি — আবার চেষ্টা করুন।');
+        return;
+      }
+      toast.success('পারসেন্ট সংরক্ষণ হয়েছে।');
+    } finally {
+      setSavingPercent(false);
+    }
+  };
+  const clearTermPercent = async () => {
+    const termId = activeTab.termId;
+    if (!termId || percentLocked || savingPercent) return;
+    setSavingPercent(true);
+    try {
+      const scale = { ...(config?.activityScale ?? {}) };
+      delete scale[termId];
+      const result = await saveResultConfig(classId, { ...config, activityScale: scale });
+      if (result?.synced === false) {
+        toast.error('পারসেন্ট সরানো যায়নি — আবার চেষ্টা করুন।');
+        return;
+      }
+      toast.success('পারসেন্ট সরানো হয়েছে।');
+    } finally {
+      setSavingPercent(false);
+    }
+  };
 
   const sections = useMemo(() => getSectionsOfClass?.(classId) ?? [DEFAULT_SECTION_ID], [getSectionsOfClass, classId]);
   useEffect(() => {
@@ -704,6 +760,47 @@ export default function ResultsPage() {
               : <><Download size={13} /> তালিকা ডাউনলোড</>}
           </button>}
         />
+        {!isConsolidated && activeTab.termId ? (
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
+            <label htmlFor="result-term-percent" className="text-sm font-bold text-slate-700 dark:text-slate-200">
+              গাঠনিক পারসেন্ট
+            </label>
+            <input
+              id="result-term-percent"
+              type="text"
+              inputMode="decimal"
+              className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-bold dark:border-slate-600 dark:bg-slate-800"
+              placeholder="১০০"
+              aria-label="গাঠনিক পারসেন্ট"
+              value={percentInput}
+              disabled={percentLocked}
+              onChange={(event) => setPercentInput(event.target.value)}
+            />
+            <button
+              type="button"
+              disabled={percentLocked || savingPercent}
+              onClick={saveTermPercent}
+              className="rounded-lg bg-brand-700 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"
+            >
+              {savingPercent ? 'সংরক্ষণ হচ্ছে…' : 'সেট করুন'}
+            </button>
+            {termPercent !== null ? (
+              <button
+                type="button"
+                disabled={percentLocked || savingPercent}
+                onClick={clearTermPercent}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:border-brand-400 dark:border-slate-600 dark:text-slate-200"
+              >
+                সরান
+              </button>
+            ) : null}
+            <span className="text-xs text-slate-500">
+              {termPercent !== null
+                ? `এই প্রান্তিকে সব শিক্ষার্থীর গাঠনিক নম্বর ${toBanglaNumber(termPercent)}% হারে হিসাব হচ্ছে।`
+                : 'এই প্রান্তিকের সব শিক্ষার্থীর গাঠনিক নম্বরে এই পারসেন্ট প্রযোজ্য হবে (১০০% মানে কোনো পরিবর্তন নেই)।'}
+            </span>
+          </div>
+        ) : null}
         {switching || isHydrating ? (
           <p
             role="status"

@@ -102,24 +102,13 @@ export function activityTotalsByStudent(activities) {
 }
 
 /**
- * অটো পারসেন্ট: সর্বোচ্চ মোট গাঠনিক পূর্ণমান ছাড়ালে সেই অনুপাতে কমে,
- * নইলে ১০০%। `rawTotals` — নম্বর আছে এমন শিক্ষার্থীদের (মূল গাঠনিক +
- * অ্যাক্টিভিটি মোট)-এর তালিকা।
+ * প্রযোজ্য পারসেন্ট — শিক্ষকের সেট করা মান থাকলে সেটাই, নইলে ১০০%।
+ * অটো কমানো হয় না: পারসেন্ট শুধু রেজাল্টের মূল পেজে শিক্ষক নিজে সেট করেন।
  */
-export function autoScalePercent(formativeFull, rawTotals) {
-  const full = Number(formativeFull) || 0;
-  const list = (Array.isArray(rawTotals) ? rawTotals : []).map(Number).filter(Number.isFinite);
-  if (!(full > 0) || !list.length) return 100;
-  const max = Math.max(...list);
-  if (!(max > full)) return 100;
-  return round2((full / max) * 100);
-}
-
-/** প্রযোজ্য পারসেন্ট — শিক্ষকের সেট করা মান থাকলে সেটাই, নইলে অটো। */
-export function appliedScalePercent({ formativeFull, rawTotals, manualPercent }) {
+export function appliedScalePercent({ manualPercent }) {
   const manual = Number(manualPercent);
   if (Number.isFinite(manual) && manual > 0) return round2(manual);
-  return autoScalePercent(formativeFull, rawTotals);
+  return 100;
 }
 
 /**
@@ -136,11 +125,16 @@ export function effectiveFormative({ rawFormative, activityTotal, scalePercent, 
   return round2(capped);
 }
 
-/** রেজাল্ট কনফিগ থেকে ম্যানুয়াল পারসেন্ট (`activityScale`) পড়া। */
+/** রেজাল্ট কনফিগ থেকে ম্যানুয়াল পারসেন্ট (`activityScale`) পড়া।
+ * আগে শ্রেণি+প্রান্তিকের একক মান (`activityScale[termId]` — রেজাল্ট পেজে
+ * সেট করা), না থাকলে পুরনো বিষয়ভিত্তিক মান (`activityScale[subjectId][termId]`)।
+ */
 export function manualScalePercent(config, subjectId, termId) {
-  const value = config?.activityScale?.[subjectId]?.[termId];
-  const numeric = Number(value);
-  return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
+  const scale = config?.activityScale ?? {};
+  const byTerm = Number(scale?.[termId]);
+  if (Number.isFinite(byTerm) && byTerm > 0) return byTerm;
+  const bySubject = Number(scale?.[subjectId]?.[termId]);
+  return Number.isFinite(bySubject) && bySubject > 0 ? bySubject : null;
 }
 
 /** এক বছরের সব অ্যাক্টিভিটি (কাঁচা গাছ) সাবস্ক্রাইব করা। */
@@ -179,7 +173,6 @@ export function subscribeSubjectActivities(schoolRef, year, termId, classId, sub
  */
 export async function saveActivity(schoolRef, year, { termId, classId, subjectId, sectionId = null, sectionIds = null, name, marks, actor = null }) {
   if (!schoolRef || !year || !termId || !classId || !subjectId) return { synced: false };
-  if (!String(name ?? '').trim()) return { synced: false, reason: 'name-required' };
   const sections = Array.isArray(sectionIds) && sectionIds.length ? sectionIds : [sectionId];
   if (!sections.every((section) => canTeacherEditSubject(actor, classId, subjectId, section))) {
     return { synced: false, reason: 'no-permission' };
@@ -226,7 +219,6 @@ export default {
   normalizeActivities,
   activityTotalFor,
   activityTotalsByStudent,
-  autoScalePercent,
   appliedScalePercent,
   effectiveFormative,
   manualScalePercent,

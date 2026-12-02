@@ -132,7 +132,7 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
   // রেজাল্ট এন্ট্রিতে শুধু এই শিক্ষকের দায়িত্বের শ্রেণিগুলোই আসে — অ্যাডমিন
   // অন্যের প্রোফাইল দেখলেও এখানে ওই শিক্ষকের বিষয়গুলোই দেখবে, সব বিষয় নয়।
   const entryClasses = useMemo(() => CLASS_LEVELS.filter(
-    (level) => (normalizeAssignments(member?.assignments)[level.id] ?? []).length > 0,
+    (level) => assignedSubjects(member?.assignments, level.id).length > 0,
   ), [member]);
   const [entryClassId, setEntryClassId] = useState('');
   const [entrySubjectId, setEntrySubjectId] = useState('');
@@ -552,9 +552,10 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
         <div className="p-4">
           <SectionTitle hint="যে শ্রেণির যে বিষয় নেন">শ্রেণি ও বিষয়ের দায়িত্ব</SectionTitle>
           <p className="text-sm text-slate-700 dark:text-slate-300">
-            {(Object.entries(normalizeAssignments(member.assignments)).map(([classId, subjects]) => {
+            {(Object.keys(normalizeAssignments(member.assignments)).map((classId) => {
               const level = CLASS_LEVELS.find((item) => item.id === classId);
-              const names = (getResultConfig?.(classId)?.subjects ?? []).filter((subject) => subjects.includes(subject.id)).map((subject) => subject.name);
+              const subjectIds = assignedSubjects(member.assignments, classId);
+              const names = (getResultConfig?.(classId)?.subjects ?? []).filter((subject) => subjectIds.includes(subject.id)).map((subject) => subject.name);
               return `${level?.name ?? classId}: ${names.join(', ') || '—'}`;
             }).join(' • ')) || 'কোনো দায়িত্ব সেভ করা নেই।'}
           </p>
