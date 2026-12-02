@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownUp, CheckCircle2, Crown, Info, Star } from 'lucide-react';
-import { toBanglaNumber } from '../../utils/banglaNumberFormatter.js';
+import { formatBanglaDecimal, toBanglaNumber, toEnglishNumber } from '../../utils/banglaNumberFormatter.js';
 import { configEntryFields } from '../../utils/resultConfig.js';
 import { rankClassRows, subjectTermEntry } from '../../utils/resultEngine.js';
 import { clsx } from '../../utils/clsx.js';
@@ -52,12 +52,15 @@ const cellKey = (studentId, fieldKey) => `${studentId}:${fieldKey}`;
 const fieldLimit = (field) => (Number(field?.max) > 0 ? Number(field.max) : 100);
 
 /** Value as shown inside an input (blank stays blank — never `undefined`). */
-const displayValue = (value) => (value === null || value === undefined ? '' : String(value));
+// The value a cell SHOWS: always Bangla digits ("50" -> "৫০"). The stored
+// value stays an ASCII number; only the display is converted.
+const displayValue = (value) => (value === null || value === undefined ? '' : toBanglaNumber(String(value)));
 
 /** Loose numeric comparison so `"45"`, `45` and `45.00` are the same committed cell. */
 const sameValue = (a, b) => {
-  const left = displayValue(a).trim();
-  const right = displayValue(b).trim();
+  // Compare in ASCII so "50", "৫০" and "৫০.০০" stay the same committed cell.
+  const left = toEnglishNumber(displayValue(a)).trim();
+  const right = toEnglishNumber(displayValue(b)).trim();
   if (left === right) return true;
   const leftNumber = Number(left);
   const rightNumber = Number(right);
@@ -230,7 +233,10 @@ export default function SpreadsheetMarksGrid({
   }, []);
 
   const changeDraft = useCallback((key, value) => {
-    const next = { ...draftsRef.current, [key]: value };
+    // What the teacher types is shown in Bangla at once — "50" becomes "৫০"
+    // while typing, "৫০" stays "৫০". The commit path (setMark) converts it
+    // back to ASCII before saving.
+    const next = { ...draftsRef.current, [key]: toBanglaNumber(value ?? '') };
     draftsRef.current = next;
     setDrafts(next);
   }, []);
@@ -432,7 +438,9 @@ export default function SpreadsheetMarksGrid({
     const entry = entries?.[student.id]?.[field.subjectId];
     const value = valueOf(student, field);
     const blank = value === '' || value === null || value === undefined;
-    const numeric = blank ? null : Number(value);
+    // The displayed value is Bangla ("৫০") — convert back before judging
+    // it, otherwise every Bangla mark looked invalid (red) while typing.
+    const numeric = blank ? null : Number(toEnglishNumber(value));
     const invalid = numeric !== null
       && (!Number.isFinite(numeric) || numeric < 0 || numeric > fieldLimit(field));
     // Proofing (error > combined-fail > single-component > golden) wins over the
@@ -453,10 +461,7 @@ export default function SpreadsheetMarksGrid({
         data-group={field.component === 'formative' || field.component === 'summative' ? field.component : 'single'}
         aria-label={`${student.name}, ${field.label}`}
         disabled={disabled}
-        type="number"
-        min="0"
-        max={fieldLimit(field)}
-        step="any"
+        type="text"
         inputMode="decimal"
         className={clsx('mark-cell min-w-0 flex-1', groupStyle.input, tone, invalid && 'mark-cell-invalid')}
         value={value}
@@ -731,7 +736,7 @@ export default function SpreadsheetMarksGrid({
                     </td>
                   )))}
                   <td className={clsx('font-bold', GROUP_STYLE.result.cell, GROUP_STYLE.result.edge)}>{toBanglaNumber(result?.totalMarks ?? 0)}</td>
-                  <td className={GROUP_STYLE.result.cell}>{result?.gpa == null ? '—' : Number(result.gpa).toFixed(2)}</td>
+                  <td className={GROUP_STYLE.result.cell}>{result?.gpa == null ? '—' : formatBanglaDecimal(result.gpa, 2)}</td>
                   <td className={GROUP_STYLE.result.cell}>
                     <button
                       type="button"
@@ -844,7 +849,7 @@ export default function SpreadsheetMarksGrid({
               </div>
               <div className={clsx('mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300', GROUP_STYLE.result.cell)}>
                 <span>মোট {toBanglaNumber(result?.totalMarks ?? 0)}</span>
-                <span>· GPA {result?.gpa == null ? '—' : Number(result.gpa).toFixed(2)}</span>
+                <span>· GPA {result?.gpa == null ? '—' : formatBanglaDecimal(result.gpa, 2)}</span>
                 <span>· মেধাক্রম {toBanglaNumber(result?.hasAnyMark ? rankRow?.position ?? '—' : '—')}</span>
                 {showNewRoll ? (
                   <span>· নতুন রোল {toBanglaNumber(newRollOf(student.id) ?? '—')}</span>

@@ -9,6 +9,7 @@ import {
   toMark,
 } from '../utils/resultEngine.js';
 import { normalizeResultConfig, round2 } from '../utils/resultConfig.js';
+import { toEnglishNumber } from '../utils/banglaNumberFormatter.js';
 import {
   createEmptyMarks,
   normalizeSessionYear,
@@ -248,9 +249,11 @@ export function useResults({
       if (!subjectId) return;
       if (!TERMS.some((term) => term.id === termId)) return;
 
+      // "৫০" -> 50 before Number(): otherwise a Bangla-typed mark is NaN
+      // and the cell silently saves as empty.
       const value = rawValue === '' || rawValue === null || rawValue === undefined
         ? null
-        : Math.max(0, Math.round(Number(rawValue) * 100) / 100);
+        : Math.max(0, Math.round(Number(toEnglishNumber(rawValue)) * 100) / 100);
 
       const student = datasetRef.current.students.find((item) => item.id === studentId);
       const classId = student?.classId && student.classId !== 'archive'
@@ -396,7 +399,9 @@ export function useResults({
           const existing = { ...(nextMarks[studentId] ?? createEmptyMarks()) };
           Object.entries(fieldEntries[studentId] ?? {}).forEach(([fieldKey, payload]) => {
             const value = payload && typeof payload === 'object' ? payload.value : payload;
-            const clean = value === '' || value === null || value === undefined ? null : Number(value);
+            // Excel bulk-apply path: same guard, so a Bangla cell value can
+            // never reach the local state as NaN.
+            const clean = value === '' || value === null || value === undefined ? null : Number(toEnglishNumber(value));
             existing[fieldKey] = { ...(existing[fieldKey] ?? {}), [meta.termId]: clean };
           });
           config.subjects.forEach((subject) => {

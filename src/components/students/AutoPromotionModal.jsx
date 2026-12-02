@@ -4,7 +4,7 @@ import { ArrowUpRight, Check, GraduationCap, Lock, Unlock, Undo2 } from 'lucide-
 import Modal from '../ui/Modal.jsx';
 import { Badge } from '../ui/Primitives.jsx';
 import { CLASS_LEVELS, NEXT_CLASS_MAP, getClassName } from '../../utils/constants.js';
-import { formatOfficialBanglaDate, toBanglaNumber, toBanglaOrdinal, toEnglishNumber } from '../../utils/banglaNumberFormatter.js';
+import { formatBanglaDecimal, formatOfficialBanglaDate, toBanglaNumber, toBanglaOrdinal, toEnglishNumber } from '../../utils/banglaNumberFormatter.js';
 import { DEFAULT_SECTION_ID } from '../../services/database/dbPaths.js';
 import {
   classPromotionStatuses,
@@ -815,7 +815,7 @@ export default function AutoPromotionModal({
                   className="text-left hover:underline focus:outline-none focus-visible:underline"
                   onClick={(event) => { event.stopPropagation(); setResultTarget(row.student); }}
                   aria-label={`${row.student.name} এর ফলাফল`}
-                >{result.hasAnyMark ? `${result.grade} · GPA ${result.gpa?.toFixed(2)}` : 'ফলাফল নেই'}</button>
+                >{result.hasAnyMark ? `${result.grade} · GPA ${result.gpa == null ? '—' : formatBanglaDecimal(result.gpa, 2)}` : 'ফলাফল নেই'}</button>
               </td>
               <td className="font-bold">
                 {/* বার্ষিক ফলাফল: তিন প্রান্তিকের ওজনযুক্ত মোট নম্বর (১৫+১৫+৭০) —

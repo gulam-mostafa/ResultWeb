@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Search, UserRound, Pencil, RotateCcw, BarChart3 } from 'lucide-react';
 import { EmptyState } from '../ui/Primitives.jsx';
-import { toBanglaNumber } from '../../utils/banglaNumberFormatter.js';
+import { formatBanglaDecimal, toBanglaNumber } from '../../utils/banglaNumberFormatter.js';
 import { matchesStudentSearch } from '../../utils/studentSearch.js';
 import PromotionBadge from './PromotionBadge.jsx';
 
@@ -41,7 +41,7 @@ export default function StudentTable({ students = [], canEdit, isArchive = false
         <td onClick={(event) => event.stopPropagation()}>
           <button type="button" className="inline-flex max-w-full items-center gap-1 whitespace-nowrap text-xs font-bold text-brand-700 underline decoration-brand-300 underline-offset-2 hover:decoration-brand-700" onClick={() => onShowResult?.(student)} aria-label={`${student.name} এর ফলাফল`} disabled={!onShowResult} title="বার্ষিক ফলাফল — ১ম প্রান্তিক ১৫% + ২য় প্রান্তিক ১৫% + বার্ষিক ৭০% ওজনে হিসাব করা মোট (কোনো এক প্রান্তিকের কাঁচা মোট নয়)">
             <BarChart3 size={12} /> {result?.hasAnyMark
-              ? `বার্ষিক মোট ${toBanglaNumber(result.totalMarks ?? 0)} · GPA ${result.gpa == null ? '—' : Number(result.gpa).toFixed(2)}`
+              ? `বার্ষিক মোট ${toBanglaNumber(result.totalMarks ?? 0)} · GPA ${result.gpa == null ? '—' : formatBanglaDecimal(result.gpa, 2)}`
               : `বার্ষিক মোট ${toBanglaNumber(0)} · ফলাফল নেই`}
           </button>
         </td>

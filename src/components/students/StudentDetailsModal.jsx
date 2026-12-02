@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { GraduationCap, History, Pencil } from 'lucide-react';
 import Modal from '../ui/Modal.jsx';
 import { CLASS_LEVELS, CLASS_LABEL_MAP, TERMS } from '../../utils/constants.js';
-import { toBanglaNumber } from '../../utils/banglaNumberFormatter.js';
+import { formatBanglaDecimal, toBanglaNumber } from '../../utils/banglaNumberFormatter.js';
 import PromotionBadge from './PromotionBadge.jsx';
 import { promotionMonthLabel, promotionOriginOf, PROMOTION_ORIGIN_LABELS } from '../../utils/promotionMeta.js';
 import { getStudentCrossYearHistory } from '../../services/database/index.js';
@@ -322,12 +322,12 @@ export default function StudentDetailsModal({
           : topStatus === 'found' ? `${toBanglaNumber(topYear)} শিক্ষাবর্ষে ${CLASS_LABEL_MAP[currentClassId] ?? currentClassId}-এর সংরক্ষিত ফলাফল দেখানো হচ্ছে।`
           : topStatus === 'history-error' ? 'ইতিহাস লোড করা যায়নি, তাই এই শ্রেণির ফলাফল দেখানো যাচ্ছে না — ফলাফল নেই।'
           : 'এই শ্রেণিতে এই শিক্ষার্থীর কোনো ফলাফল পাওয়া যায়নি — ফলাফল নেই।'}</p>}
-        <div className="mb-3 grid gap-2 sm:grid-cols-2">{termResults.map(({ term, result, position: termPosition, classSize }) => <div key={term.id} className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800"><p className="text-xs font-bold text-slate-500">{term.name}</p><p className="mt-1 text-sm font-semibold">মোট {toBanglaNumber(result.totalMarks ?? 0)} · GPA {result.gpa?.toFixed?.(2) ?? '—'} · গ্রেড {result.grade ?? '—'}</p><p className="text-xs text-slate-500">মেধাক্রম {termPosition >= 0 ? (classSize ? `${toBanglaNumber(termPosition + 1)} / ${toBanglaNumber(classSize)}` : toBanglaNumber(termPosition + 1)) : '—'}</p></div>)}<Info label="বার্ষিক মেধাক্রম" value={position >= 0 ? (annualClassSize ? `${toBanglaNumber(position + 1)} / ${toBanglaNumber(annualClassSize)}` : toBanglaNumber(position + 1)) : '—'} /></div>
+        <div className="mb-3 grid gap-2 sm:grid-cols-2">{termResults.map(({ term, result, position: termPosition, classSize }) => <div key={term.id} className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800"><p className="text-xs font-bold text-slate-500">{term.name}</p><p className="mt-1 text-sm font-semibold">মোট {toBanglaNumber(result.totalMarks ?? 0)} · GPA {result.gpa == null ? '—' : formatBanglaDecimal(result.gpa, 2)} · গ্রেড {result.grade ?? '—'}</p><p className="text-xs text-slate-500">মেধাক্রম {termPosition >= 0 ? (classSize ? `${toBanglaNumber(termPosition + 1)} / ${toBanglaNumber(classSize)}` : toBanglaNumber(termPosition + 1)) : '—'}</p></div>)}<Info label="বার্ষিক মেধাক্রম" value={position >= 0 ? (annualClassSize ? `${toBanglaNumber(position + 1)} / ${toBanglaNumber(annualClassSize)}` : toBanglaNumber(position + 1)) : '—'} /></div>
         <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700"><table className="table-base min-w-[580px]"><thead><tr><th>বিষয়</th>{TERMS.map((term) => <th key={term.id}>{term.name}</th>)}<th>বার্ষিক গ্রেড</th></tr></thead><tbody>{subjects.map((subject) => {
           const subjectMarks = displayMarks?.[subject.id] ?? {};
           return <tr key={subject.id}><td>{subject.name}</td>{TERMS.map((term) => <td key={term.id}>{subjectMarks[term.id] == null ? '—' : toBanglaNumber(subjectMarks[term.id])}</td>)}<td>{subject.annual?.grade ?? '—'}</td></tr>;
         })}</tbody></table></div>
-        <p className="mt-2 text-xs text-slate-500">বার্ষিক ফল: মোট {toBanglaNumber(annual.totalMarks ?? 0)} · GPA {annual.gpa?.toFixed?.(2) ?? '—'} · গ্রেড {annual.grade ?? '—'}</p>
+        <p className="mt-2 text-xs text-slate-500">বার্ষিক ফল: মোট {toBanglaNumber(annual.totalMarks ?? 0)} · GPA {annual.gpa == null ? '—' : formatBanglaDecimal(annual.gpa, 2)} · গ্রেড {annual.grade ?? '—'}</p>
       </section>
       {schoolId ? <section className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -364,7 +364,7 @@ export default function StudentDetailsModal({
                   <div className="grid gap-2 sm:grid-cols-4">
                     <Info label="শ্রেণি" value={CLASS_LABEL_MAP[historyEntry.classId] ?? historyEntry.classId} />
                     <Info label="মোট নম্বর" value={toBanglaNumber(historyRow.grandTotal ?? 0)} />
-                    <Info label="GPA · গ্রেড" value={`${historyRow.gpa == null ? '—' : Number(historyRow.gpa).toFixed(2)} · ${historyRow.grade || '—'}`} />
+                    <Info label="GPA · গ্রেড" value={`${historyRow.gpa == null ? '—' : formatBanglaDecimal(historyRow.gpa, 2)} · ${historyRow.grade || '—'}`} />
                     <Info label="মেধাক্রম" value={historyRow.meritPosition ? toBanglaNumber(historyRow.meritPosition) : '—'} />
                   </div>
                   <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">

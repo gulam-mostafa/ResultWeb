@@ -20,6 +20,7 @@
  */
 
 import { GRADE_SCALE, PASS_MARK } from './constants.js';
+import { toEnglishNumber } from './banglaNumberFormatter.js';
 import {
   RESULT_TERM_IDS,
   configEntryFields,
@@ -32,7 +33,9 @@ import {
 /** Numeric mark or `null`; blanks and junk count as "not entered". */
 export function toMark(value) {
   if (value === null || value === undefined || value === '') return null;
-  const numeric = Number(value);
+  // Bangla digits ("৫০") must become ASCII (50) BEFORE Number(): Number('৫০')
+  // is NaN, so a Bangla mark used to vanish from every calculation.
+  const numeric = Number(toEnglishNumber(value));
   return Number.isFinite(numeric) ? Math.max(0, numeric) : null;
 }
 

@@ -1,7 +1,7 @@
 import { BarChart3, Crown } from 'lucide-react';
 import Modal from '../ui/Modal.jsx';
 import { CLASS_LEVELS, TERMS } from '../../utils/constants.js';
-import { toBanglaNumber } from '../../utils/banglaNumberFormatter.js';
+import { formatBanglaDecimal, toBanglaNumber } from '../../utils/banglaNumberFormatter.js';
 import { promotionMonthLabel } from '../../utils/promotionMeta.js';
 
 const TONE_BY_GRADE = {
@@ -62,7 +62,7 @@ export default function StudentResultModal({
     {student && <div className="space-y-5">
       <section className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <Info label="বার্ষিক মোট" value={toBanglaNumber(annual.totalMarks ?? 0)} />
-        <Info label="বার্ষিক GPA" value={annual.gpa == null ? '—' : Number(annual.gpa).toFixed(2)} />
+        <Info label="বার্ষিক GPA" value={annual.gpa == null ? '—' : formatBanglaDecimal(annual.gpa, 2)} />
         <Info label="বার্ষিক গ্রেড" value={<span className="inline-flex flex-wrap items-center gap-1.5">{annual.grade ?? '—'}{annual.isGolden ? <span className="badge bg-amber-100 text-amber-800"><Crown size={10} strokeWidth={2.6} aria-hidden="true" /> গোল্ডেন ব্যাজ</span> : null}</span>} />
         <Info label="বার্ষিক মেধাক্রম" value={position >= 0 ? `${toBanglaNumber(position + 1)} / ${toBanglaNumber(classRows.length)}` : '—'} />
         {promotedMonth ? <Info label="উত্তরণের মাস" value={promotedMonth} /> : null}
@@ -74,7 +74,7 @@ export default function StudentResultModal({
           const result = getTermResult?.(student.id, item.id) ?? {};
           return <div key={item.id} className={`rounded-lg p-3 dark:bg-slate-800 ${activeTerm?.id === item.id ? 'bg-brand-50' : 'bg-slate-50'}`}>
             <p className="text-xs font-bold text-slate-500">{item.name}</p>
-            <p className="mt-1 text-sm font-semibold">মোট {toBanglaNumber(result.totalMarks ?? 0)} · GPA {result.gpa == null ? '—' : Number(result.gpa).toFixed(2)} · গ্রেড {result.grade ?? '—'}</p>
+            <p className="mt-1 text-sm font-semibold">মোট {toBanglaNumber(result.totalMarks ?? 0)} · GPA {result.gpa == null ? '—' : formatBanglaDecimal(result.gpa, 2)} · গ্রেড {result.grade ?? '—'}</p>
             <p className="text-xs text-slate-500">{result.hasAnyMark ? (result.isPass ? 'উত্তীর্ণ' : `অকৃতকার্য (${toBanglaNumber(result.failCount ?? 0)} বিষয়)`) : 'মূল্যায়ন হয়নি'}</p>
           </div>;
         })}</div>

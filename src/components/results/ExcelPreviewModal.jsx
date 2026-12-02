@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, FileSpreadsheet, Save } from 'lucide-react
 import Modal from '../ui/Modal.jsx';
 import Spinner from '../ui/Spinner.jsx';
 import { Badge } from '../ui/Primitives.jsx';
-import { toBanglaNumber } from '../../utils/banglaNumberFormatter.js';
+import { formatBanglaDecimal, toBanglaNumber } from '../../utils/banglaNumberFormatter.js';
 import { configEntryFields } from '../../utils/resultConfig.js';
 import { computeConsolidatedResult, computeTermResultForConfig, rankClassRows } from '../../utils/resultEngine.js';
 
@@ -272,7 +272,7 @@ export default function ExcelPreviewModal({
                     );
                   }))}
                   <td className="font-bold">{toBanglaNumber(result.totalMarks)}</td>
-                  <td>{result.gpa == null ? '—' : Number(result.gpa).toFixed(2)}</td>
+                  <td>{result.gpa == null ? '—' : formatBanglaDecimal(result.gpa, 2)}</td>
                   <td><span className={`badge ${result.isPass ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>{result.grade}</span></td>
                   <td>{toBanglaNumber(result.hasAnyMark ? result.position : '—')}</td>
                   {isConsolidated ? <td className="font-bold">{toBanglaNumber(result.hasAnyMark ? result.newRoll : '—')}</td> : null}

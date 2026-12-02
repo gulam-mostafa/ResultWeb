@@ -1,8 +1,9 @@
-﻿import { cleanForCloud, safeRead, safeSubscribe, safeUpdate } from './dbFallback.js';
+﻿﻿import { cleanForCloud, safeRead, safeSubscribe, safeUpdate } from './dbFallback.js';
 import { SUBJECT_IDS, TERM_IDS, resolveTermKey } from '../../utils/constants.js';
 import { dbPaths, normalizeSessionYear, resolveSchoolBase } from './dbPaths.js';
 import { resolveMasterId, readStudentMasterIndex, toAppClassId, toDbClassId } from './studentService.js';
 import { ensureSchoolYear } from './centralSchoolStore.js';
+import { toEnglishNumber } from '../../utils/banglaNumberFormatter.js';
 
 /**
  * resultService — Formative + Summative marks under the year partition.
@@ -27,14 +28,17 @@ const nowISO = () => new Date().toISOString();
 /** Numeric mark or `null` — an empty cell is stored as `null`, never skipped silently. */
 const numberOrNull = (value) => {
   if (value === null || value === undefined || value === '') return null;
-  const numeric = Number(value);
+  // "৫০" -> 50: a Bangla string saved through any caller must still land
+  // in the DB as an ASCII number, never as null.
+  const numeric = Number(toEnglishNumber(value));
   return Number.isFinite(numeric) ? numeric : null;
 };
 
 /** Formative + summative ➔ subject total (rounded to 2 decimals). */
 export const subjectTotal = (formative, summative) => {
   if (formative === null && summative === null) return null;
-  return Math.round(((Number(formative) || 0) + (Number(summative) || 0)) * 100) / 100;
+  // A Bangla component used to count as 0 here (Number('৫০') || 0 === 0).
+  return Math.round(((Number(toEnglishNumber(formative)) || 0) + (Number(toEnglishNumber(summative)) || 0)) * 100) / 100;
 };
 
 /** Stored/persisted term key (`'final'` | `'term1'` | `'term2'`). */

@@ -56,7 +56,8 @@ const numberOr = (value, fallback = 0) => {
 };
 
 export const round2 = (value) => {
-  const numeric = Number(value);
+  // Same guard as toMark: a Bangla string must not collapse a total to 0.
+  const numeric = Number(toEnglishNumber(value));
   if (!Number.isFinite(numeric)) return 0;
   return Math.round((numeric + Number.EPSILON) * 100) / 100;
 };
