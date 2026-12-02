@@ -21,6 +21,9 @@ import { safeRead } from './dbFallback.js';
 
 const segment = (value) => String(value ?? '').trim().replace(/[.#$/\[\]]/g, '_');
 
+/** `YYYY-MM-DD` → `YYYY-MM` (the month folder a day belongs to). */
+const monthOf = (date) => String(date ?? '').trim().slice(0, 7);
+
 /** Legacy nodes store the annual term as `annual` — every existing reader relies on it. */
 const termSegment = (term) => segment(resolveTermKey(term) || 'final');
 
@@ -351,11 +354,15 @@ export const dbPaths = Object.freeze({
   yearResultClass: (reference, year, classId) => `${sessionOrLegacy(reference, year)}/results/${segment(classId)}`,
   yearResult: (reference, year, classId, term, studentMasterId) =>
     `${sessionOrLegacy(reference, year)}/results/${segment(classId)}/${finalSegment(term)}/${segment(studentMasterId)}`,
-  /** `…/sessions/{year}/attendance/{date}/{classId}/{studentMasterId}` */
+  /** `…/sessions/{year}/attendance/{yyyy-MM}/{date}/{classId}/{studentMasterId}` — one month's register. */
   yearAttendance: (reference, year) => `${sessionOrLegacy(reference, year)}/attendance`,
-  yearAttendanceDay: (reference, year, date) => `${sessionOrLegacy(reference, year)}/attendance/${segment(date)}`,
+  /** `…/sessions/{year}/attendance/{yyyy-MM}` — a whole month, readable in one read. */
+  yearAttendanceMonth: (reference, year, month) => `${sessionOrLegacy(reference, year)}/attendance/${segment(month)}`,
+  yearAttendanceDay: (reference, year, date) => `${sessionOrLegacy(reference, year)}/attendance/${segment(monthOf(date))}/${segment(date)}`,
+  /** Day path before the month level — read-only legacy (old rows stay readable). */
+  yearAttendanceDayLegacy: (reference, year, date) => `${sessionOrLegacy(reference, year)}/attendance/${segment(date)}`,
   yearAttendanceRecord: (reference, year, date, classId, studentMasterId) =>
-    `${sessionOrLegacy(reference, year)}/attendance/${segment(date)}/${segment(classId)}/${segment(studentMasterId)}`,
+    `${sessionOrLegacy(reference, year)}/attendance/${segment(monthOf(date))}/${segment(date)}/${segment(classId)}/${segment(studentMasterId)}`,
   /**
    * `…/sessions/{year}/meta` — the year's own metadata (session stamp, promotion
    * log and the শাখা registry every teacher reads).

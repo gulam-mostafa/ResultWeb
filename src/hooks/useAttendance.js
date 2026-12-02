@@ -81,7 +81,9 @@ export function useAttendance({ schoolId, schoolRef = null, activeYear = '', use
         setRecords((previous) => {
           const next = { ...previous };
           Object.entries(changes).forEach(([id, status]) => {
-            next[id] = { ...(next[id] || {}), status };
+            // A pupil back to present has no row at all (present is the default).
+            if (status === 'present') delete next[id];
+            else next[id] = { ...(next[id] || {}), status };
           });
           return next;
         });

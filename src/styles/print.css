@@ -730,3 +730,206 @@
 }
 
 
+
+/* ================================================================== *
+ * Documents-page A4 sheets (1in margin) — appended rules only.
+ * ------------------------------------------------------------------
+ * Nothing above is modified: the shared `.print-sheet` geometry
+ * (0.75in, 171.9 × 258.9mm), the @page rule and the Results-page
+ * compact rules keep working exactly as before. Everything here is
+ * scoped to `.print-sheet--doc`, which only the four Documents-page
+ * sheets use (via DocumentA4Shell).
+ *
+ * Paper margin is 1 inch on all four sides: the sheet itself is the
+ * 1in content box (159.2 × 246.2mm), so the PDF slot (marginMm 25.4)
+ * and the browser-print box both land exactly 1in from the edge.
+ * The decorative frame lives INSIDE that box and never eats the margin.
+ * ================================================================== */
+
+/** 210 − 2 × 25.4 = 159.2mm wide; 297 − 2 × 25.4 = 246.2mm tall. */
+.print-sheet--doc {
+  width: 159.2mm;
+  min-height: 246.2mm;
+}
+
+/** The only in-flow child: fills the sheet, carries the padding. */
+.print-sheet > .doc-sheet__content {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 11mm 12mm 10mm;
+  position: relative;
+  z-index: 1;
+  min-height: 0;
+}
+
+/** Signature/QR footer pinned to the very bottom of the sheet. */
+.doc-sheet__content > .rsheet__foot {
+  margin-top: auto;
+}
+
+/** Certificate frame — plain CSS/DOM, so html2canvas captures it. */
+.doc-frame {
+  position: absolute;
+  inset: 4mm;
+  border: 2px solid #1e40af;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.doc-frame__inner {
+  position: absolute;
+  inset: 3.5mm;
+  border: 1px solid #b45309;
+  pointer-events: none;
+}
+
+/** Graphics off: one thin slate frame only — still composed, just quiet. */
+.doc-frame--plain {
+  border: 1px solid #94a3b8;
+}
+
+.doc-frame--plain .doc-frame__inner,
+.doc-frame--plain .doc-corner,
+.doc-frame--plain .doc-watermark {
+  display: none;
+}
+
+/** Gold corner ornaments (L-borders + a dot on each corner point). */
+.doc-corner {
+  position: absolute;
+  width: 15mm;
+  height: 15mm;
+  pointer-events: none;
+}
+
+.doc-corner--tl { top: -2px; left: -2px; border-top: 3px solid #b45309; border-left: 3px solid #b45309; }
+.doc-corner--tr { top: -2px; right: -2px; border-top: 3px solid #b45309; border-right: 3px solid #b45309; }
+.doc-corner--br { bottom: -2px; right: -2px; border-bottom: 3px solid #b45309; border-right: 3px solid #b45309; }
+.doc-corner--bl { bottom: -2px; left: -2px; border-bottom: 3px solid #b45309; border-left: 3px solid #b45309; }
+
+.doc-corner__dot {
+  position: absolute;
+  width: 2.4mm;
+  height: 2.4mm;
+  border-radius: 50%;
+  background: #b45309;
+}
+
+.doc-corner--tl .doc-corner__dot { top: -1.2mm; left: -1.2mm; }
+.doc-corner--tr .doc-corner__dot { top: -1.2mm; right: -1.2mm; }
+.doc-corner--br .doc-corner__dot { bottom: -1.2mm; right: -1.2mm; }
+.doc-corner--bl .doc-corner__dot { bottom: -1.2mm; left: -1.2mm; }
+
+/** Faint watermark: the school's logo letters in a large circle. */
+.doc-watermark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 96mm;
+  height: 96mm;
+  border: 2px solid #1e40af;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30pt;
+  font-weight: 700;
+  color: #1e40af;
+  opacity: 0.05;
+  pointer-events: none;
+}
+
+/** Small ornament under the document title (line + gold diamond). */
+.doc-title-rule {
+  width: 55mm;
+  margin: 3mm auto 0;
+  border-top: 1px solid #1e40af;
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.doc-title-rule__dot {
+  position: absolute;
+  left: 50%;
+  top: -3.5px;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  background: #b45309;
+  transform: rotate(45deg);
+}
+
+/** Certificate body: stretches to fill the sheet; centred when asked. */
+.doc-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.doc-sheet__content--center .doc-body {
+  justify-content: center;
+}
+
+.doc-para {
+  font-size: 12.5pt;
+  line-height: 2.4;
+  text-align: justify;
+}
+
+.doc-para--center {
+  text-align: center;
+}
+
+/** Edit-mode affordance: only visible while editing is on. */
+/** QR as a real <canvas> (not SVG): html2canvas draws a swapped-in SVG image
+    shifted and clipped (it double-counts the element's offset), but a canvas
+    lands exactly in its box. qrcode.react writes its own inline 256px size on
+    the canvas, so the 32mm print size needs !important to win. 256px across
+    32mm is ~203 DPI — the modules stay razor-sharp in the PDF. */
+.doc-qr-canvas {
+  display: block;
+  width: 32mm !important;
+  height: 32mm !important;
+  margin: 0 auto;
+  image-rendering: pixelated;
+}
+
+.doc-editable {
+  outline: 1px dashed #93c5fd;
+  outline-offset: 2px;
+  border-radius: 2px;
+  cursor: text;
+}
+
+.doc-editable:hover {
+  background: #eff6ff;
+}
+
+.doc-editable:focus {
+  outline: 2px solid #3b82f6;
+  background: #eff6ff;
+}
+
+/**
+ * Browser print: @page stays 0.75in (shared with the Results page), so the
+ * 1in margin is completed inside the print box — the sheet is centred with
+ * 6.35mm above it (19.05 + 6.35 = 25.4mm top, 25.4mm sides, 25.4mm bottom).
+ * This must beat the shared `.print-sheet--full` height rule above, hence
+ * the three-class selector + !important.
+ */
+@media print {
+  .print-sheet.print-sheet--full.print-sheet--doc {
+    width: 159.2mm !important;
+    min-height: 246.2mm !important;
+    height: 246.2mm !important;
+    max-height: 246.2mm !important;
+    margin: 6.35mm auto 0 !important;
+  }
+
+  .print-sheet--doc > .doc-sheet__content > .rsheet__foot {
+    margin-top: auto !important;
+  }
+}

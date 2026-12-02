@@ -1,4 +1,4 @@
-﻿import { cleanForCloud, safeRead, safeSubscribe, safeUpdate } from './dbFallback.js';
+﻿﻿import { cleanForCloud, safeRead, safeSubscribe, safeUpdate } from './dbFallback.js';
 import { dbPaths, normalizeSessionYear } from './dbPaths.js';
 import { readYearRoster, readStudentMasterIndex, toAppClassId, toDbClassId } from './studentService.js';
 import { resolveClassKey } from '../../utils/constants.js';
@@ -7,35 +7,35 @@ import { resolveClassKey } from '../../utils/constants.js';
  * attendanceService — daily attendance inside the year partition.
  *
  * ```text
- * …/sessions/{year}/attendance/{date}/{classId}/{studentMasterId} = {
+ * …/sessions/{year}/attendance/{yyyy-MM}/{date}/{classId}/{studentMasterId} = {
  *     studentMasterId, classId, status, markedAt, updatedAt, updatedBy,
  * }
  * ```
  *
  * Rows are keyed by the permanent `studentMasterId`, so a pupil's attendance follows
  * them across class changes and years. Legacy flat records
- * (`…/attendance/{date}/{studentId}`) stay readable through the same API.
+ * (`…/attendance/{date}/{studentId}`) and pre-month rows
+ * (`…/attendance/{date}/{classId}/…`) stay readable through the same API.
  *
  * ---------------------------------------------------------------------------
- * DESIGN NOTE — exception-only attendance (intentionally NOT rebuilt here)
+ * DESIGN NOTE — exception-only attendance, filed by month
  * ---------------------------------------------------------------------------
- * A school day is a full roster by default; only EXCEPTIONS are worth a row. This module
- * therefore supports the three exception codes the monthly summary is built from:
+ * A school day is a full roster by default; only ABSENT pupils get a row.
+ * A pupil with NO row for a date is PRESENT — no `present` row is ever
+ * written, so a 300-pupil school stores a handful of rows per day instead
+ * of 300, and a fully-present day stores nothing at all. Toggling a pupil
+ * back to present DELETES their row (a `null` in the multi-path update).
  *
- *   `A` → absent   (অনুপস্থিত)
- *   `L` → late     (বিলম্বে উপস্থিত)
- *   `E` → excused  (ছুটি / অনুমোদিত অনুপস্থিতি)
+ * Days live under a month folder so each month is its own register:
+ *   `…/sessions/{year}/attendance/{yyyy-MM}/{date}/{classId}/{studentMasterId}`
+ * A month's summary is then one read of `…/attendance/{yyyy-MM}`:
+ * present-days = workingDays − count(absent) per pupil.
  *
- * A pupil with NO row for a date is implicitly PRESENT — no `present` row is ever
- * written, so a 300-pupil school stores a handful of rows per day instead of 300.
- * A month's summary is then
- * `workingDays − count(A) − count(E)` present-days per pupil (L counts as present but
- * is reported separately), which the attendance page can read straight from
- * `…/attendance/{yyyy-mm-*}` without a second aggregation node.
- *
- * The service below keeps the full status vocabulary (`present` included) because the
- * existing attendance UI writes explicit rows; the exception-only contract is the
- * forward-compatible shape and must not be mixed with a half-built UI rewrite.
+ * Rows written before the month level (`…/attendance/{date}/…`) stay
+ * readable — reads merge them underneath the month-level rows, and a
+ * present-toggle deletes under both paths. `late` / `excused` rows from
+ * the old UI are still read (shown as present); the UI no longer writes
+ * them — only `present` (delete) and `absent` are written now.
  * ---------------------------------------------------------------------------
  */
 
@@ -140,12 +140,14 @@ export async function readAttendanceDay(schoolId, date, year = '', classId = '')
   const day = attKey(date);
   if (!schoolId || !day) return {};
   const yearKey = await resolveAttendanceYear(schoolId, year);
-  const [partition, legacy] = await Promise.all([
+  // Month-level rows win over pre-month rows, which win over legacy flat rows.
+  const [partition, oldPartition, legacy] = await Promise.all([
     safeRead(dbPaths.yearAttendanceDay(schoolId, yearKey, day), {}),
+    safeRead(dbPaths.yearAttendanceDayLegacy(schoolId, yearKey, day), {}),
     safeRead(dbPaths.attendanceDay(schoolId, day), {}),
   ]);
   return filterByClass(
-    { ...normalizeAttendanceDay(legacy), ...normalizeAttendanceDay(partition) },
+    { ...normalizeAttendanceDay(legacy), ...normalizeAttendanceDay(oldPartition), ...normalizeAttendanceDay(partition) },
     classId,
   );
 }
@@ -163,9 +165,10 @@ export function subscribeAttendanceDay(schoolId, date, callback, onStatus, year 
   }
 
   let legacy = {};
+  let oldPartition = {};
   let partition = {};
   const emit = () => callback(filterByClass(
-    { ...normalizeAttendanceDay(legacy), ...normalizeAttendanceDay(partition) },
+    { ...normalizeAttendanceDay(legacy), ...normalizeAttendanceDay(oldPartition), ...normalizeAttendanceDay(partition) },
     classId,
   ));
 
@@ -177,6 +180,10 @@ export function subscribeAttendanceDay(schoolId, date, callback, onStatus, year 
   const bindYear = (yearKey) => {
     const normalized = normalizeSessionYear(yearKey);
     if (!normalized) return;
+    unsubs.push(safeSubscribe(dbPaths.yearAttendanceDayLegacy(schoolId, normalized, day), (value) => {
+      oldPartition = asRecord(value);
+      emit();
+    }, {}, onStatus));
     unsubs.push(safeSubscribe(dbPaths.yearAttendanceDay(schoolId, normalized, day), (value) => {
       partition = asRecord(value);
       emit();
@@ -194,15 +201,58 @@ export function subscribeAttendanceDay(schoolId, date, callback, onStatus, year 
 export async function readStudentYearAttendance(schoolId, year, studentMasterId) {
   if (!schoolId || !studentMasterId) return [];
   const yearKey = await resolveAttendanceYear(schoolId, year);
-  const days = asRecord(await safeRead(dbPaths.yearAttendance(schoolId, yearKey), {}));
-  return Object.entries(days)
-    .map(([date, node]) => {
-      const record = normalizeAttendanceDay(node)[studentMasterId];
-      return record ? { date, ...record } : null;
-    })
-    .filter(Boolean)
-    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const root = asRecord(await safeRead(dbPaths.yearAttendance(schoolId, yearKey), {}));
+  // The day map is keyed by roster id (legacyId), so a lookup by master id
+  // alone misses every row the UI wrote — find the pupil by the row's own
+  // studentMasterId instead. (This was already broken before the month level;
+  // the function had no UI caller, so nobody had noticed.)
+  const findRecord = (dayNode) => {
+    const dayMap = normalizeAttendanceDay(dayNode);
+    return dayMap[studentMasterId]
+      || Object.values(dayMap).find((row) => row.studentMasterId === studentMasterId);
+  };
+  const rows = [];
+  Object.entries(root).forEach(([key, node]) => {
+    if (/^\d{4}-\d{2}$/.test(key)) {
+      // Month folder: {date: dayNode}.
+      Object.entries(asRecord(node)).forEach(([date, dayNode]) => {
+        const record = findRecord(dayNode);
+        if (record) rows.push({ date, ...record });
+      });
+      return;
+    }
+    // Pre-month layout: the key IS the date (YYYY-MM-DD).
+    const record = findRecord(node);
+    if (record) rows.push({ date: key, ...record });
+  });
+  return rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
+/**
+ * One-shot read of a whole month's register: `{ date: { studentMasterId: row } }`.
+ * A month with everyone present simply has no (or only absent) day nodes.
+ * Pre-month rows for that month are merged in underneath the month-level ones.
+ */
+export async function readAttendanceMonth(schoolId, year, month, classId = '') {
+  if (!schoolId || !month) return {};
+  const yearKey = await resolveAttendanceYear(schoolId, year);
+  const monthKey = String(month).trim().slice(0, 7);
+  const [monthNode, yearNode] = await Promise.all([
+    safeRead(dbPaths.yearAttendanceMonth(schoolId, yearKey, monthKey), {}),
+    safeRead(dbPaths.yearAttendance(schoolId, yearKey), {}),
+  ]);
+  const out = {};
+  Object.entries(asRecord(yearNode)).forEach(([key, node]) => {
+    if (!key.startsWith(`${monthKey}-`)) return; // old-layout date inside this month
+    const dayMap = filterByClass(normalizeAttendanceDay(node), classId);
+    if (Object.keys(dayMap).length) out[key] = dayMap;
+  });
+  Object.entries(asRecord(monthNode)).forEach(([date, dayNode]) => {
+    const merged = { ...(out[date] || {}), ...filterByClass(normalizeAttendanceDay(dayNode), classId) };
+    if (Object.keys(merged).length) out[date] = merged;
+  });
+  return out;
+}
+
 /* ------------------------------------------------------------------ *
  * Writes
  * ------------------------------------------------------------------ */
@@ -214,8 +264,10 @@ export async function readStudentYearAttendance(schoolId, year, studentMasterId)
  *  - `{ [studentMasterId]: 'present' }` — the attendance hook's draft map, or
  *  - `{ [studentMasterId]: { status, classId } }` — richer callers.
  *
- * Rows land in `sessions/{year}/attendance/{date}/{classId}/{studentMasterId}`;
+ * Rows land in `sessions/{year}/attendance/{yyyy-MM}/{date}/{classId}/{studentMasterId}`;
  * the year is the explicit argument, else the school's active academic year.
+ * A `present` status deletes the pupil's row (present is the default — it is
+ * never stored); every other status writes one row.
  */
 export async function saveAttendanceDay(schoolId, date, statuses, actor = null, year = '', classId = '') {
   const day = attKey(date);
@@ -250,10 +302,18 @@ export async function saveAttendanceDay(schoolId, date, statuses, actor = null, 
 
   const base = dbPaths.yearAttendanceDay(schoolId, yearKey, day);
   const markedAt = nowISO();
+  // 'present' is the default — it deletes the pupil's row instead of writing
+  // one, so a fully-present day stores nothing at all.
   const patch = {};
+  const presentIds = [];
   entries.forEach((entry) => {
     const studentMasterId = byId.get(entry.appId) || entry.appId;
     const rowClassId = toDbClassId(entry.classId);
+    if (entry.status === 'present') {
+      patch[`${rowClassId}/${studentMasterId}`] = null;
+      presentIds.push({ studentMasterId, rowClassId });
+      return;
+    }
     patch[`${rowClassId}/${studentMasterId}`] = cleanForCloud({
       studentMasterId,
       legacyId: entry.appId,
@@ -265,7 +325,19 @@ export async function saveAttendanceDay(schoolId, date, statuses, actor = null, 
     });
   });
 
-  return safeUpdate(base, patch);
+  let result = { synced: true };
+  if (Object.keys(patch).length) result = await safeUpdate(base, patch);
+  // A pupil toggled back to present may still have a row under the OLD
+  // (pre-month) day path — delete it there too, or the old row would show up again.
+  if (presentIds.length) {
+    const oldPatch = {};
+    presentIds.forEach(({ studentMasterId, rowClassId }) => {
+      oldPatch[`${rowClassId}/${studentMasterId}`] = null;
+    });
+    const oldResult = await safeUpdate(dbPaths.yearAttendanceDayLegacy(schoolId, yearKey, day), oldPatch);
+    result = { synced: Boolean(result.synced && oldResult.synced) };
+  }
+  return result;
 }
 
 /**
@@ -283,7 +355,9 @@ export async function clearAttendanceDay(schoolId, year, date, classId) {
   const rowClassId = resolveClassKey(classId);
   if (!schoolId || !day || !rowClassId) return { synced: false };
   const yearKey = await resolveAttendanceYear(schoolId, year);
-  return safeUpdate(dbPaths.yearAttendanceDay(schoolId, yearKey, day), { [rowClassId]: null });
+  const monthResult = await safeUpdate(dbPaths.yearAttendanceDay(schoolId, yearKey, day), { [rowClassId]: null });
+  const oldResult = await safeUpdate(dbPaths.yearAttendanceDayLegacy(schoolId, yearKey, day), { [rowClassId]: null });
+  return { synced: Boolean(monthResult.synced && oldResult.synced) };
 }
 
 export default {
@@ -297,6 +371,7 @@ export default {
   saveAttendanceDay,
   saveClassAttendance,
   clearAttendanceDay,
+  readAttendanceMonth,
 };
 
 

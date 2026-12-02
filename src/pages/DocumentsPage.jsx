@@ -35,6 +35,10 @@ export default function DocumentsPage() {
   const [tabId, setTabId] = useState('consolidated');
   /** সরাসরি PDF ডাউনলোড চলছে কি না (প্রিন্ট ডায়ালগ ছাড়া, jsPDF দিয়ে)। */
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  /** সার্টিফিকেটের মতো ব্যাকগ্রাউন্ড গ্রাফিক্স (ফ্রেম + কোণা + ওয়াটারমার্ক) দেখাবে কি না। */
+  const [graphics, setGraphics] = useState(true);
+  /** এডিট মোড — চালু থাকলে ডকুমেন্টের লেখায় ক্লিক করে বদলানো যায়। */
+  const [editing, setEditing] = useState(false);
   /** ডকুমেন্ট প্রিন্ট-রুট — সরাসরি PDF ডাউনলোড এই এলিমেন্টের `.print-sheet` রেন্ডার করে। */
   const printRootRef = useRef(null);
 
@@ -52,7 +56,7 @@ export default function DocumentsPage() {
 
   /**
    * সরাসরি PDF ডাউনলোড — প্রিন্ট ডায়ালগ খোলে না। `downloadSheetsAsPdf` নিচের
-   * ডকুমেন্ট শিটটিকে A4 PDF-এ রেন্ডার করে (০.৭৫ ইঞ্চি মার্জিন, ১টি/পেজে পুরো পেজ)
+   * ডকুমেন্ট শিটটিকে A4 PDF-এ রেন্ডার করে (১ ইঞ্চি মার্জিন, ১টি/পেজে পুরো পেজ)
    * এবং ফাইল ডাউনলোড করে। প্রিন্ট বোতাম আলাদাই থাকে।
    */
   const downloadPdf = async () => {
@@ -63,6 +67,7 @@ export default function DocumentsPage() {
       await downloadSheetsAsPdf(printRootRef.current, {
         filename: `${schoolProfile?.name || 'বিদ্যালয়'}-${typeLabel}-${student?.name || ''}-রোল-${student?.roll ?? ''}-${activeYear || ''}.pdf`,
         sheetsPerPage: 1,
+        marginMm: 25.4,
       });
       toast.success('PDF ডাউনলোড হয়েছে');
     } catch {
@@ -118,6 +123,17 @@ export default function DocumentsPage() {
             </button>
           </div>
         </div>
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800">
+          <label className="flex cursor-pointer items-center gap-2 text-[12px] font-semibold text-slate-700 dark:text-slate-200">
+            <input type="checkbox" checked={graphics} onChange={(event) => setGraphics(event.target.checked)} className="h-4 w-4 accent-emerald-600" />
+            গ্রাফিক্সসহ ডিজাইন
+          </label>
+          <label className="flex cursor-pointer items-center gap-2 text-[12px] font-semibold text-slate-700 dark:text-slate-200">
+            <input type="checkbox" checked={editing} onChange={(event) => setEditing(event.target.checked)} className="h-4 w-4 accent-blue-600" />
+            এডিট মোড
+          </label>
+          {editing && <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-300">এডিট চালু — ডকুমেন্টের লেখায় ক্লিক করে বদলান। এডিট শুধু এই ডকুমেন্টে থাকবে, ডাটাবেসে কিছু বদলাবে না।</span>}
+        </div>
         {!students.length ? (
           <p className="mt-3 rounded-lg bg-slate-50 p-2.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
             নির্বাচিত শ্রেণিতে কোনো শিক্ষার্থী নেই।
@@ -134,6 +150,7 @@ export default function DocumentsPage() {
         <p className="mt-2 rounded-xl bg-slate-50 p-2.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
           <b>PDF ডাউনলোড</b> বোতামে চাপলেই সরাসরি PDF ফাইল ডাউনলোড হবে — প্রিন্ট ডায়ালগ খুলবে না।
           প্রিন্ট করতে চাইলে <b>প্রিন্ট / PDF</b> বোতাম ব্যবহার করুন, সেখানে Save as PDF-ও বেছে নেওয়া যাবে।
+          ডকুমেন্ট ১ ইঞ্চি মার্জিনসহ A4 পেজে আসবে।
         </p>
       </Card>
     </div>
@@ -143,14 +160,14 @@ export default function DocumentsPage() {
         <Card className="no-print"><p className="p-8 text-center">নির্বাচিত শ্রেণিতে শিক্ষার্থী নেই।</p></Card>
       ) : type === 'marksheet' ? (
         hasResult
-          ? <MarksheetA4 student={student} result={result} remark={remark} schoolProfile={schoolProfile} tabName={activeTab.name} />
+          ? <MarksheetA4 key={`${type}:${student.id}`} student={student} result={result} remark={remark} schoolProfile={schoolProfile} tabName={activeTab.name} graphics={graphics} editing={editing} />
           : <Card className="no-print"><p className="p-8 text-center">এই প্রান্তিকে কোনো ফলাফল নেই।</p></Card>
       ) : type === 'testimonial' ? (
-        <TestimonialA4 student={student} schoolProfile={schoolProfile} />
+        <TestimonialA4 key={`${type}:${student.id}`} student={student} schoolProfile={schoolProfile} graphics={graphics} editing={editing} />
       ) : type === 'tc' ? (
-        <TransferCertificateA4 student={student} schoolProfile={schoolProfile} />
+        <TransferCertificateA4 key={`${type}:${student.id}`} student={student} schoolProfile={schoolProfile} graphics={graphics} editing={editing} />
       ) : (
-        <CompletionCertificateA4 student={student} schoolProfile={schoolProfile} />
+        <CompletionCertificateA4 key={`${type}:${student.id}`} student={student} schoolProfile={schoolProfile} graphics={graphics} editing={editing} />
       )}
     </div>
   </>;

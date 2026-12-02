@@ -6,8 +6,10 @@ import { jsPDF } from 'jspdf';
  *
  * `window.print()` শুধু প্রিন্ট ডায়ালগ খোলে — সেখান থেকে "Save as PDF" বাছতে হয়।
  * এই ইউটিলিটি `.print-sheet` এলিমেন্টগুলোকে html2canvas দিয়ে ছবি বানিয়ে jsPDF-এ
- * A4 পেজে বসায় (০.৭৫ ইঞ্চি = ১৯.০৫ মিমি মার্জিন, print.css-এর @page নিয়মের সমান)
- * এবং ব্রাউজারের ডাউনলোড ট্রিগার করে — কোনো ডায়ালগ খোলে না।
+ * A4 পেজে বসায় (ডিফল্ট ০.৭৫ ইঞ্চি = ১৯.০৫ মিমি মার্জিন, print.css-এর @page
+ * নিয়মের সমান — `marginMm` দিলে সেই মার্জিন ব্যবহার হয়, যেমন ডকুমেন্টস
+ * পেজের ১ ইঞ্চি = ২৫.৪ মিমি) এবং ব্রাউজারের ডাউনলোড ট্রিগার করে — কোনো
+ * ডায়ালগ খোলে না।
  *
  * - ১টি/পেজ লেআউট: প্রতি শিট পুরো A4 পেজ ভরে (print.css-এর print-single নিয়ম)।
  * - ২টি/পেজ লেআউট: প্রতি A4 পেজে ২টি শিট, উপর-নিচে অর্ধেক-অর্ধেক করে
@@ -136,18 +138,21 @@ export function fitSheetIntoSlot(imgW, imgH, slotW, slotH) {
  * সরাসরি ডাউনলোড করে।
  *
  * @param {Element} containerEl `.print-sheet` এলিমেন্টগুলোর ধারক (print-root)
- * @param {{ filename?: string, sheetsPerPage?: 1|2 }} options
+ * @param {{ filename?: string, sheetsPerPage?: 1|2, marginMm?: number }} options
  * @returns {Promise<{ pages: number, sheets: number }>}
  * @throws কনটেইনারে কোনো শিট না থাকলে বা রেন্ডারে ব্যর্থ হলে
  */
-export async function downloadSheetsAsPdf(containerEl, { filename = 'marksheet.pdf', sheetsPerPage = 1 } = {}) {
+export async function downloadSheetsAsPdf(containerEl, { filename = 'marksheet.pdf', sheetsPerPage = 1, marginMm = MARGIN_MM } = {}) {
   const sheets = [...(containerEl?.querySelectorAll?.('.print-sheet') ?? [])]
     .filter((sheet) => sheet.offsetParent !== null || sheet.getClientRects().length > 0);
   if (!sheets.length) {
     throw new Error('PDF-এর জন্য কোনো মার্কশিট পাওয়া যায়নি।');
   }
+  const margin = Number.isFinite(marginMm) && marginMm > 0 ? marginMm : MARGIN_MM;
+  const contentW = PAGE_W_MM - margin * 2;
+  const contentH = PAGE_H_MM - margin * 2;
   const perPage = sheetsPerPage === 2 ? 2 : 1;
-  const slotH = CONTENT_H_MM / perPage;
+  const slotH = contentH / perPage;
 
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
   let pageCount = 0;
@@ -188,7 +193,7 @@ export async function downloadSheetsAsPdf(containerEl, { filename = 'marksheet.p
         onclone: (clonedDoc, clonedSheet) => {
           swapSvgsForImages(clonedDoc);
           if (clonedSheet && clonedSheet.style) {
-            clonedSheet.style.width = `${CONTENT_W_MM}mm`;
+            clonedSheet.style.width = `${contentW}mm`;
             clonedSheet.style.minHeight = `${slotH}mm`;
             if (isCompact) clonedSheet.style.overflow = 'hidden';
           }
@@ -203,9 +208,9 @@ export async function downloadSheetsAsPdf(containerEl, { filename = 'marksheet.p
         if (index > 0) pdf.addPage('a4', 'portrait');
         pageCount += 1;
       }
-      const slotTop = MARGIN_MM + slotIndex * slotH;
-      const placed = fitSheetIntoSlot(imgW, imgH, CONTENT_W_MM, slotH);
-      pdf.addImage(imgData, 'JPEG', MARGIN_MM + placed.x, slotTop + placed.y, placed.w, placed.h);
+      const slotTop = margin + slotIndex * slotH;
+      const placed = fitSheetIntoSlot(imgW, imgH, contentW, slotH);
+      pdf.addImage(imgData, 'JPEG', margin + placed.x, slotTop + placed.y, placed.w, placed.h);
     }
   } finally {
     if (bodyEl) bodyEl.style.lineHeight = prevBodyLineHeight;
