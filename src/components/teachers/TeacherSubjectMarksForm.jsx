@@ -152,7 +152,6 @@ export default function TeacherSubjectMarksForm({
           <tbody>
             {sorted.map((student) => {
               const entry = entryOf(student.id);
-              const activityTotal = Number(entry?.activityTotal) || 0;
               return (
                 <tr key={student.id} className="border-b border-slate-100 dark:border-slate-800">
                   <td className="px-2 py-2 font-bold">{toBanglaNumber(student.roll ?? '')}</td>
@@ -191,11 +190,6 @@ export default function TeacherSubjectMarksForm({
                   })}
                   <td className="px-2 py-2 font-bold">
                     {totalOf(student.id)}
-                    {activityTotal !== 0 ? (
-                      <span className="ml-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                        ({activityTotal > 0 ? '+' : ''}{toBanglaNumber(activityTotal)})
-                      </span>
-                    ) : null}
                   </td>
                 </tr>
               );

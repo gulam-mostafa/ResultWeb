@@ -68,6 +68,8 @@ export function normalizeActivity(input, id = '') {
     date: String(input?.date ?? '').trim(),
     createdAt: input?.createdAt || '',
     createdBy: input?.createdBy ?? null,
+    // true = এই নম্বর সরাসরি মূল গাঠনিক ঘরে বসে গেছে (আলাদা করে আর যোগ হবে না)
+    applied: input?.applied === true,
     marks,
   };
 }
@@ -85,7 +87,7 @@ export function normalizeActivities(input) {
 export function activityTotalFor(activities, studentId) {
   if (!studentId) return 0;
   return (Array.isArray(activities) ? activities : []).reduce(
-    (sum, activity) => sum + (Number(activity?.marks?.[studentId]) || 0),
+    (sum, activity) => (activity?.applied ? sum : sum + (Number(activity?.marks?.[studentId]) || 0)),
     0,
   );
 }
@@ -94,6 +96,7 @@ export function activityTotalFor(activities, studentId) {
 export function activityTotalsByStudent(activities) {
   const out = {};
   (Array.isArray(activities) ? activities : []).forEach((activity) => {
+    if (activity?.applied) return; // ইতিমধ্যে মূল ঘরে যোগ হয়েছে
     Object.entries(activity?.marks ?? {}).forEach(([studentId, value]) => {
       out[studentId] = round2((out[studentId] || 0) + (Number(value) || 0));
     });
@@ -124,6 +127,17 @@ export function effectiveFormative({ rawFormative, activityTotal, scalePercent, 
     * (Number.isFinite(scale) && scale > 0 ? scale : 100) / 100;
   const capped = full > 0 ? Math.min(scaled, full) : scaled;
   return round2(capped);
+}
+
+/**
+ * মূল গাঠনিক ঘরে অ্যাক্টিভিটি যোগ/বিয়োগের নতুন মান — ০ থেকে পূর্ণমানের মধ্যে আটকে রাখে।
+ * `current` ফাঁকা (null) হলে ০ ধরা হয়। যেমন: ১০ + ৫ = ১৫, ২৮ + ৫ = ৩০ (পূর্ণমান ৩০)।
+ */
+export function applyDeltaToCell(current, delta, full) {
+  const base = toActivityMark(current) ?? 0;
+  const step = Number(delta) || 0;
+  const max = Number(full) > 0 ? Number(full) : Infinity;
+  return round2(Math.min(Math.max(base + step, 0), max));
 }
 
 /** রেজাল্ট কনফিগ থেকে ম্যানুয়াল পারসেন্ট (`activityScale`) পড়া।
@@ -170,7 +184,7 @@ export function subscribeSubjectActivities(schoolRef, year, termId, classId, sub
  * নম্বর যেসব শাখার শিক্ষার্থীর, সেগুলোর তালিকা (থাকলে প্রত্যেকটায় দায়িত্ব
  * লাগবে)। নিজের দায়িত্বের বাইরের (শ্রেণি, শাখা, বিষয়)-এ লেখা যাবে না।
  */
-export async function saveActivity(schoolRef, year, { termId, classId, subjectId, sectionId = null, sectionIds = null, name, marks, actor = null }) {
+export async function saveActivity(schoolRef, year, { termId, classId, subjectId, sectionId = null, sectionIds = null, name, marks, applied = false, actor = null }) {
   if (!schoolRef || !year || !termId || !classId || !subjectId) return { synced: false };
   const sections = Array.isArray(sectionIds) && sectionIds.length ? sectionIds : [sectionId];
   if (!sections.every((section) => canTeacherEditSubject(actor, classId, subjectId, section))) {
@@ -190,6 +204,7 @@ export async function saveActivity(schoolRef, year, { termId, classId, subjectId
     date: todayDhaka(),
     createdAt: now,
     createdBy: actor ? { uid: actor.uid, name: actor.name || '' } : null,
+    applied: Boolean(applied),
     marks: cleanMarks,
   });
   const result = await safeWrite(
@@ -219,6 +234,7 @@ export default {
   activityTotalFor,
   activityTotalsByStudent,
   appliedScalePercent,
+  applyDeltaToCell,
   effectiveFormative,
   manualScalePercent,
   subscribeActivity,

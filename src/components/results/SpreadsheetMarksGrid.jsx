@@ -433,21 +433,6 @@ export default function SpreadsheetMarksGrid({
       invalid,
     });
     const groupStyle = GROUP_STYLE[field.component] ?? GROUP_STYLE.single;
-    // অ্যাক্টিভিটি গাঠনিকের সাথেই যোগ হয় — মূল ঘরে (+৫) চিহ্ন দেখিয়ে দেওয়া
-    // হয়, যাতে যোগটা চোখে পড়ে (মোট কলামে হিসাবটা আগে থেকেই ধরা থাকে)।
-    const activityAdded = field.component === 'formative'
-      ? Number(entry?.activityTotal)
-      : NaN;
-    const activityBadge = Number.isFinite(activityAdded) && activityAdded !== 0
-      ? (
-        <span
-          className={clsx('shrink-0 text-[10px] font-bold', activityAdded > 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300')}
-          title={`অ্যাক্টিভিটি: ${activityAdded > 0 ? '+' : ''}${toBanglaNumber(activityAdded)}`}
-        >
-          {activityAdded > 0 ? `+${toBanglaNumber(activityAdded)}` : toBanglaNumber(activityAdded)}
-        </span>
-      )
-      : null;
     return (
       <span className="flex min-w-0 flex-1 items-center gap-1">
         <input
@@ -472,7 +457,6 @@ export default function SpreadsheetMarksGrid({
           onBlur={(event) => commitCell(student.id, field.key, event.currentTarget.value)}
           onKeyDown={move}
         />
-        {activityBadge}
       </span>
     );
   };
@@ -879,5 +863,3 @@ export default function SpreadsheetMarksGrid({
     </div>
   );
 }
-
-

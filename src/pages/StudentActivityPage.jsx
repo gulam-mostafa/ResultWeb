@@ -13,6 +13,7 @@ import {
   canTeacherEditSubject,
 } from '../services/database/teacherAssignmentService.js';
 import {
+  applyDeltaToCell,
   deleteActivity,
   saveActivity,
   subscribeSubjectActivities,
@@ -55,7 +56,7 @@ export default function StudentActivityPage() {
   const toast = useToast();
   const {
     schoolId, schoolRef, viewYear, isReadOnly, isClassLocked,
-    getStudentsOfClass, getResultConfig,
+    getStudentsOfClass, getResultConfig, marks: allMarks, setMark,
   } = useSchoolData();
 
   const [member, setMember] = useState(null);
@@ -205,27 +206,72 @@ export default function StudentActivityPage() {
     return marks;
   };
 
+  /** শিক্ষার্থীর বর্তমান গাঠনিক (মূল ঘর) — বাংলা অঙ্কও পড়ে, ফাঁকা হলে null। */
+  const currentFormative = (studentId) =>
+    toActivityMark(allMarks?.[studentId]?.[`${subjectId}:formative`]?.[termId]);
+
+  /**
+   * চাওয়া নম্বর → আসলে যে পরিমাণ বদলাবে (০..পূর্ণমান আটকে)। `{ [studentId]: আসল পরিবর্তন }`।
+   * পূর্ণমানে থাকা শিক্ষার্থীর পরিবর্তন ০ হয় ও বাদ পড়ে।
+   */
+  const planDeltas = (requested) => {
+    const out = {};
+    Object.entries(requested).forEach(([studentId, delta]) => {
+      const before = currentFormative(studentId) ?? 0;
+      const after = applyDeltaToCell(before, delta, subject?.formativeFull);
+      const real = Math.round((after - before) * 100) / 100;
+      if (real !== 0) out[studentId] = real;
+    });
+    return out;
+  };
+
+  /** মূল গাঠনিক ঘরে বসানো — `sign` = +1 (যোগ) / -1 (বিয়োগ, মোছার সময়)। */
+  const writeToCells = (deltas, sign = 1) => {
+    Object.entries(deltas).forEach(([studentId, delta]) => {
+      const before = currentFormative(studentId) ?? 0;
+      const after = applyDeltaToCell(before, sign * delta, subject?.formativeFull);
+      if (after !== before) setMark(studentId, `${subjectId}:formative`, termId, after);
+    });
+  };
+
+  /** সংরক্ষণ + মূল ঘরে যোগ — দুই মোডেই একই পথ। */
+  const commitActivity = async (requested) => {
+    const deltas = planDeltas(requested);
+    if (!Object.keys(deltas).length) {
+      toast.error('কারো গাঠনিক বদলায়নি — সবাই আগেই পূর্ণমানে আছে বা নম্বর ০।');
+      return false;
+    }
+    const sectionIds = [...new Set(Object.keys(deltas).map((id) => studentById.get(id)?.section).filter(Boolean))];
+    const result = await saveActivity(schoolRef, viewYear, {
+      termId, classId, subjectId, sectionIds, name: activityName.trim(),
+      marks: deltas, applied: true, actor: permissionUser,
+    });
+    if (result?.synced === false) {
+      toast.error(result?.reason === 'no-permission' ? 'এই (শ্রেণি, শাখা, বিষয়)-এ আপনার দায়িত্ব নেই।' : 'সংরক্ষণ হয়নি — আবার চেষ্টা করুন।');
+      return false;
+    }
+    writeToCells(deltas, 1);
+    const skipped = Object.keys(requested).length - Object.keys(deltas).length;
+    toast.success(skipped > 0
+      ? `গাঠনিকে যোগ হয়েছে। ${toBanglaNumber(skipped)} জনের গাঠনিক আগেই পূর্ণমানে থাকায় বাড়েনি।`
+      : 'গাঠনিকে যোগ হয়েছে।');
+    return true;
+  };
+
   const saveBulk = async () => {
     if (!canSave || saving) return;
-    const marks = collectRows();
-    if (!Object.keys(marks).length) {
+    const requested = collectRows();
+    if (!Object.keys(requested).length) {
       toast.error('কোনো শিক্ষার্থীর নম্বর দেওয়া হয়নি।');
       return;
     }
-    const sectionIds = [...new Set(Object.keys(marks).map((id) => studentById.get(id)?.section).filter(Boolean))];
     setSaving(true);
     try {
-      const result = await saveActivity(schoolRef, viewYear, {
-        termId, classId, subjectId, sectionIds, name: activityName.trim(), marks, actor: permissionUser,
-      });
-      if (result?.synced === false) {
-        toast.error(result?.reason === 'no-permission' ? 'এই (শ্রেণি, শাখা, বিষয়)-এ আপনার দায়িত্ব নেই।' : 'সংরক্ষণ হয়নি — আবার চেষ্টা করুন।');
-        return;
+      if (await commitActivity(requested)) {
+        setBulkValue('');
+        setBulkRows({});
+        setActivityName('');
       }
-      toast.success('অ্যাক্টিভিটি সংরক্ষণ হয়েছে।');
-      setBulkValue('');
-      setBulkRows({});
-      setActivityName('');
     } finally {
       setSaving(false);
     }
@@ -242,21 +288,14 @@ export default function StudentActivityPage() {
       toast.error('সঠিক নম্বর দিন।');
       return;
     }
-    const marks = {};
-    selectedIds.forEach((id) => { marks[id] = value; });
-    const sectionIds = [...new Set(selectedIds.map((id) => studentById.get(id)?.section).filter(Boolean))];
+    const requested = {};
+    selectedIds.forEach((id) => { requested[id] = value; });
     setSaving(true);
     try {
-      const result = await saveActivity(schoolRef, viewYear, {
-        termId, classId, subjectId, sectionIds, name: activityName.trim(), marks, actor: permissionUser,
-      });
-      if (result?.synced === false) {
-        toast.error(result?.reason === 'no-permission' ? 'এই (শ্রেণি, শাখা, বিষয়)-এ আপনার দায়িত্ব নেই।' : 'সংরক্ষণ হয়নি — আবার চেষ্টা করুন।');
-        return;
+      if (await commitActivity(requested)) {
+        setSelectedIds([]);
+        setActivityName('');
       }
-      toast.success('অ্যাক্টিভিটি সংরক্ষণ হয়েছে।');
-      setSelectedIds([]);
-      setActivityName('');
     } finally {
       setSaving(false);
     }
@@ -275,6 +314,8 @@ export default function StudentActivityPage() {
         toast.error('মোছা যায়নি — আবার চেষ্টা করুন।');
         return;
       }
+      // মূল ঘরে যোগ করা অ্যাক্টিভিটি হলে নম্বরগুলো ঘর থেকে বিয়োগ হয়।
+      if (activity.applied) writeToCells(activity.marks ?? {}, -1);
       toast.success('অ্যাক্টিভিটি মোছা হয়েছে।');
     } finally {
       setSaving(false);
