@@ -24,7 +24,7 @@ import AIRemarkModal from '../components/results/AIRemarkModal.jsx';
 import Spinner from '../components/ui/Spinner.jsx';
 import { useToast } from '../components/ui/Toast.jsx';
 import { canTeacherEditSubject } from '../services/database/teacherAssignmentService.js';
-import { toActivityMark } from '../services/database/activityService.js';
+import { applyScaleToMark, toActivityMark } from '../services/database/activityService.js';
 import ResultMarksheetA4 from '../components/documents/ResultMarksheetA4.jsx';
 import AutoPromotionModal from '../components/students/AutoPromotionModal.jsx';
 import StudentDetailsModal from '../components/students/StudentDetailsModal.jsx';
@@ -164,74 +164,62 @@ export default function ResultsPage() {
   );
 
   // ---------- গাঠনিক পারসেন্ট (এই শ্রেণি + প্রান্তিক + বিষয়, সব শিক্ষার্থী) ----------
-  // পারসেন্ট শুধু এখানেই সেট করা যায়; অ্যাক্টিভিটি পেজে এর কোনো কার্ড নেই।
-  // বিষয় বেছে নিতে হয় — সব বিষয়ে একসাথে কমে না। সংখ্যাটা কমানোর হার —
-  // ৫০ লিখলে অর্ধেক হয়, ১০০ লিখলে ০ হয়। অটো কমানো হয় না — সংখ্যা না
-  // বসালে কোনো পরিবর্তন নেই।
+  // পারসেন্ট শুধু এখানেই প্রয়োগ করা যায়; অ্যাক্টিভিটি পেজে এর কোনো কার্ড নেই।
+  // বিষয় বেছে নিতে হয় — সব বিষয়ে একসাথে বদলায় না। সংখ্যাটা স্কেল —
+  // ৫০ লিখলে অর্ধেক হবে, ১০০ লিখলে একই থাকবে, ২০০ লিখলে দ্বিগুণ হবে,
+  // ৩০০ লিখলে তিনগুণ হবে — কোনো আটকানো নেই, যত ইচ্ছা তত হতে পারে।
+  // মূল ঘরের নম্বরটাই বদলে যায় এবং ডাটাবেসে সংরক্ষণ হয় — দেখানো-সময়ে
+  // আর স্কেল করা হয় না।
   const [percentSubjectId, setPercentSubjectId] = useState('');
   const [percentInput, setPercentInput] = useState('');
   const [savingPercent, setSavingPercent] = useState(false);
-  const percentSubjects = Array.isArray(config?.subjects) ? config.subjects : [];
+  const percentSubjects = (Array.isArray(config?.subjects) ? config.subjects : [])
+    .filter((subject) => subject?.id && canTeacherEditSubject(user, classId, subject.id, null));
   useEffect(() => {
     if (!percentSubjects.length) return;
     if (!percentSubjects.some((subject) => subject?.id === percentSubjectId)) {
       setPercentSubjectId(percentSubjects[0].id);
     }
   }, [percentSubjects, percentSubjectId]);
-  const subjectPercent = useMemo(() => {
-    const termId = activeTab.termId;
-    if (!termId || !percentSubjectId) return null;
-    const value = Number(config?.activityScale?.[percentSubjectId]?.[termId]);
-    return Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
-  }, [config, activeTab.termId, percentSubjectId]);
   const percentLocked = Boolean(isReadOnly || isClassLocked(classId));
-  useEffect(() => {
-    setPercentInput(subjectPercent !== null ? String(subjectPercent) : '');
-  }, [classId, activeTab.termId, percentSubjectId, subjectPercent]);
-  const saveSubjectPercent = async () => {
+  const applySubjectPercent = async () => {
     const termId = activeTab.termId;
     if (!termId || !percentSubjectId || percentLocked || savingPercent) return;
-    const percent = toActivityMark(percentInput);
-    if (percent === null || percent < 0 || percent > 100) {
-      toast.error('০ থেকে ১০০-এর মধ্যে পারসেন্ট দিন।');
+    const scale = toActivityMark(percentInput);
+    if (scale === null || scale < 0 || scale > 1000) {
+      toast.error('০ থেকে ১০০০-এর মধ্যে পারসেন্ট দিন।');
       return;
     }
+    const subject = percentSubjects.find((item) => item?.id === percentSubjectId);
+    const roster = studentsByClass?.[classId] ?? [];
+    let changed = 0;
+    let noMark = 0;
     setSavingPercent(true);
     try {
-      const result = await saveResultConfig(classId, {
-        ...config,
-        activityScale: {
-          ...(config?.activityScale ?? {}),
-          [percentSubjectId]: { ...(config?.activityScale?.[percentSubjectId] ?? {}), [termId]: percent },
-        },
+      roster.forEach((student) => {
+        if (!canTeacherEditSubject(user, classId, percentSubjectId, student?.section ?? null)) return;
+        const current = toActivityMark(marks?.[student.id]?.[`${percentSubjectId}:formative`]?.[termId]);
+        if (current === null) { noMark += 1; return; }
+        const next = applyScaleToMark(current, scale);
+        if (next === null || next === current) return;
+        setMark(student.id, `${percentSubjectId}:formative`, termId, next);
+        changed += 1;
       });
-      if (result?.synced === false) {
-        toast.error('পারসেন্ট সংরক্ষণ হয়নি — আবার চেষ্টা করুন।');
-        return;
-      }
-      toast.success('পারসেন্ট সংরক্ষণ হয়েছে।');
-    } finally {
-      setSavingPercent(false);
-    }
-  };
-  const clearSubjectPercent = async () => {
-    const termId = activeTab.termId;
-    if (!termId || !percentSubjectId || percentLocked || savingPercent) return;
-    setSavingPercent(true);
-    try {
-      const scale = { ...(config?.activityScale ?? {}) };
-      if (scale[percentSubjectId]) {
-        const perTerm = { ...scale[percentSubjectId] };
+      // পুরনো দেখানো-সময়ের স্কেল থাকলে মুছে দেওয়া — নইলে দুবার স্কেল হতো।
+      if (config?.activityScale?.[percentSubjectId]?.[termId] !== undefined) {
+        const nextScale = { ...(config?.activityScale ?? {}) };
+        const perTerm = { ...(nextScale[percentSubjectId] ?? {}) };
         delete perTerm[termId];
-        if (Object.keys(perTerm).length) scale[percentSubjectId] = perTerm;
-        else delete scale[percentSubjectId];
+        if (Object.keys(perTerm).length) nextScale[percentSubjectId] = perTerm;
+        else delete nextScale[percentSubjectId];
+        await saveResultConfig(classId, { ...config, activityScale: nextScale });
       }
-      const result = await saveResultConfig(classId, { ...config, activityScale: scale });
-      if (result?.synced === false) {
-        toast.error('পারসেন্ট সরানো যায়নি — আবার চেষ্টা করুন।');
+      if (!changed) {
+        toast.error('কারো গাঠনিক বদলায়নি — নম্বর নেই বা সবাই আগেই পূর্ণমানে আছে।');
         return;
       }
-      toast.success('পারসেন্ট সরানো হয়েছে।');
+      toast.success(`${toBanglaNumber(changed)} জনের ${subject?.name ?? ''} গাঠনিক ${toBanglaNumber(scale)}% করে দেওয়া হয়েছে।`);
+      setPercentInput('');
     } finally {
       setSavingPercent(false);
     }
@@ -799,8 +787,8 @@ export default function ResultsPage() {
               type="text"
               inputMode="decimal"
               className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-bold dark:border-slate-600 dark:bg-slate-800"
-              placeholder="০"
-              aria-label="গাঠনিক পারসেন্ট — কত কমবে"
+              placeholder="১০০"
+              aria-label="গাঠনিক পারসেন্ট — কত শতাংশ হবে"
               value={percentInput}
               disabled={percentLocked}
               onChange={(event) => setPercentInput(event.target.value)}
@@ -808,25 +796,13 @@ export default function ResultsPage() {
             <button
               type="button"
               disabled={percentLocked || savingPercent}
-              onClick={saveSubjectPercent}
+              onClick={applySubjectPercent}
               className="rounded-lg bg-brand-700 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"
             >
-              {savingPercent ? 'সংরক্ষণ হচ্ছে…' : 'সেট করুন'}
+              {savingPercent ? 'প্রয়োগ হচ্ছে…' : 'প্রয়োগ করুন'}
             </button>
-            {subjectPercent !== null ? (
-              <button
-                type="button"
-                disabled={percentLocked || savingPercent}
-                onClick={clearSubjectPercent}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:border-brand-400 dark:border-slate-600 dark:text-slate-200"
-              >
-                সরান
-              </button>
-            ) : null}
             <span className="text-xs text-slate-500">
-              {subjectPercent !== null
-                ? `এই প্রান্তিকে সব শিক্ষার্থীর ${percentSubjects.find((subject) => subject.id === percentSubjectId)?.name ?? ''} গাঠনিক নম্বর ${toBanglaNumber(subjectPercent)}% কমে হিসাব হচ্ছে।`
-                : 'কোন বিষয়ের গাঠনিক কত পারসেন্ট কমবে লিখুন — ৫০ লিখলে অর্ধেক হবে, ১০০ লিখলে ০ হবে (০ মানে কোনো পরিবর্তন নেই)।'}
+              ৫০ লিখলে অর্ধেক হবে, ১০০ লিখলে একই থাকবে, ২০০ লিখলে দ্বিগুণ হবে, ৩০০ লিখলে তিনগুণ হবে — কোনো আটকানো নেই, যত ইচ্ছা তত হতে পারে। মূল ঘরের নম্বরই বদলে যাবে এবং ডাটাবেসে সংরক্ষণ হবে।
             </span>
           </div>
         ) : null}

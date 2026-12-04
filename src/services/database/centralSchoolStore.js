@@ -437,7 +437,8 @@ const activityScaleFor = (resultsTree, activityTree, configTree, sourceClassId, 
   const cacheKey = `${classKey(sourceClassId)}|${termId}|${subjectId}`;
   if (scaleCache.has(cacheKey)) return scaleCache.get(cacheKey);
   const config = asRecord(asRecord(configTree)?.[classKey(sourceClassId)]);
-  const manual = Number(asRecord(config.activityScale)?.[subjectId]?.[termId]);
+  // পারসেন্ট এখন মূল ঘরে সরাসরি প্রয়োগ হয় — সংরক্ষিত পুরনো স্কেল মেধাক্রমেও
+  // আর ধরা হয় না (নইলে সংরক্ষিত নম্বরে দুবার স্কেল হতো)।
   const classNode = asRecord(resultsTree?.[classKey(sourceClassId)]);
   const termNode = asRecord(classNode[termId === 'annual' ? 'final' : termId]);
   const activities = normalizeActivities(
@@ -456,7 +457,7 @@ const activityScaleFor = (resultsTree, activityTree, configTree, sourceClassId, 
   const percent = appliedScalePercent({
     formativeFull,
     rawTotals,
-    manualPercent: Number.isFinite(manual) && manual > 0 ? manual : null,
+    manualPercent: null,
   });
   scaleCache.set(cacheKey, percent);
   return percent;
@@ -502,7 +503,8 @@ const effectiveTermTotalOf = (row, studentMasterId, termId, sourceClassId, resul
     const rawFormative = Number.isFinite(f) ? f : 0;
     const activityTotal = totalsBySubject[subjectId]?.[studentMasterId] ?? 0;
     const scaled = (rawFormative + activityTotal) * (scale / 100);
-    const effective = formativeFull > 0 ? Math.min(scaled, formativeFull) : scaled;
+    // কোনো আটকানো নেই — নম্বর যত ইচ্ছা তত হতে পারে।
+    const effective = scaled;
     sum += Math.round((effective + (Number.isFinite(summ) ? summ : 0)) * 100) / 100;
   });
   return { total: Math.round(sum * 100) / 100, hasMarks };

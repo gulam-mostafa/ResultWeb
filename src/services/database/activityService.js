@@ -113,14 +113,28 @@ export function appliedScalePercent({ manualPercent }) {
  * কার্যকর গাঠনিক — মূল গাঠনিক + অ্যাক্টিভিটি, পারসেন্টে স্কেল করে,
  * পূর্ণমানে আটকে। `rawFormative` null হলে null (অ্যাক্টিভিটি একা গণনায় আসে না)।
  */
-export function effectiveFormative({ rawFormative, activityTotal, scalePercent, formativeFull }) {
+export function effectiveFormative({ rawFormative, activityTotal, scalePercent }) {
   if (rawFormative === null || rawFormative === undefined) return null;
-  const full = Number(formativeFull) || 0;
   const scale = Number(scalePercent);
   const scaled = ((Number(rawFormative) || 0) + (Number(activityTotal) || 0))
     * (Number.isFinite(scale) && scale > 0 ? scale : 100) / 100;
-  const capped = full > 0 ? Math.min(scaled, full) : scaled;
-  return round2(capped);
+  // কোনো আটকানো নেই — নম্বর যত ইচ্ছা তত হতে পারে।
+  return round2(scaled);
+}
+
+/**
+ * গাঠনিক পারসেন্ট (স্কেল) প্রয়োগ — মূল ঘরের নম্বরটাই বদলে যায়।
+ * ৫০ লিখলে অর্ধেক হয়, ১০০ লিখলে একই থাকে, ২০০ লিখলে দ্বিগুণ হয়,
+ * ৩০০ লিখলে তিনগুণ হয় — কোনো আটকানো নেই, যত ইচ্ছা তত হতে পারে।
+ * ফাঁকা নম্বরে কিছু করে না (null)।
+ * যেমন: ১০-এ ৫০ → ৫, ১০-এ ২০০ → ২০, ১৭-এ ৩০০ → ৫১, ২৮-এ ২০০ → ৫৬।
+ */
+export function applyScaleToMark(current, scalePercent) {
+  const base = toActivityMark(current);
+  if (base === null) return null;
+  const scale = Number(scalePercent);
+  if (!Number.isFinite(scale) || scale < 0) return base;
+  return round2(Math.max(base * (scale / 100), 0));
 }
 
 /**
@@ -138,10 +152,10 @@ export function applyDeltaToCell(current, delta, full) {
  * বিষয়ভিত্তিক মান (`activityScale[subjectId][termId]`) — রেজাল্ট পেজে
  * বিষয় বেছে সেট করা হয়। সংখ্যাটা কমানোর হার (৫০ = অর্ধেক কমবে, ১০০ = ০ হবে)।
  */
-export function manualScalePercent(config, subjectId, termId) {
-  const value = config?.activityScale?.[subjectId]?.[termId];
-  const numeric = Number(value);
-  return Number.isFinite(numeric) && numeric >= 0 && numeric <= 100 ? numeric : null;
+export function manualScalePercent() {
+  // পারসেন্ট এখন মূল ঘরে সরাসরি প্রয়োগ হয় (applyScaleToMark) — দেখানো-সময়ে
+  // আর স্কেল করা হয় না, নইলে দুবার স্কেল হতো। সংরক্ষিত পুরনো মান উপেক্ষা করা হয়।
+  return null;
 }
 
 /** এক বছরের সব অ্যাক্টিভিটি (কাঁচা গাছ) সাবস্ক্রাইব করা। */
@@ -229,6 +243,7 @@ export default {
   activityTotalsByStudent,
   appliedScalePercent,
   applyDeltaToCell,
+  applyScaleToMark,
   effectiveFormative,
   manualScalePercent,
   subscribeActivity,

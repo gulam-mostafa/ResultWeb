@@ -62,8 +62,9 @@ export const entryValue = (studentMarks, fieldKey, termId) => cell(studentMarks,
  *
  * `activity` (optional) — `{ total, scalePercent }` for this pupil + subject +
  * term (শিক্ষার্থীর অ্যাক্টিভিটি নম্বর): it is added to the গাঠনিক, scaled by the
- * class percent and capped at the গাঠনিক full mark — but ONLY when the subject
- * already has a real mark. An activity alone never makes a pupil "evaluated".
+ * class percent — but ONLY when the subject already has a real mark. An activity
+ * alone never makes a pupil "evaluated". No cap: the number stays as it is,
+ * however large it becomes (e.g. a percent-scaled ৫১ stays ৫১).
  */
 export function subjectTermEntry(subject, studentMarks, termId, passMark = PASS_MARK, activity = null) {
   const fullMarks = Number(subject?.fullMarks) || 100;
@@ -81,9 +82,9 @@ export function subjectTermEntry(subject, studentMarks, termId, passMark = PASS_
       activityTotal = Number(activity?.total) || 0;
       const scale = Number(activity?.scalePercent);
       activityScalePercent = Number.isFinite(scale) && scale > 0 ? scale : 100;
-      const formativeFull = Number(subject.formativeFull) || 0;
       const scaled = ((formative ?? 0) + activityTotal) * (activityScalePercent / 100);
-      effectiveFormative = formativeFull > 0 ? round2(Math.min(scaled, formativeFull)) : round2(scaled);
+      // কোনো আটকানো নেই — নম্বর যত ইচ্ছা তত হতে পারে (পারসেন্টে বাড়ানো ৫১-ও ৫১-ই থাকে)।
+      effectiveFormative = round2(scaled);
       total = round2((effectiveFormative ?? 0) + (summative ?? 0));
       hasAnyMark = true;
     } else if (plain !== null) {
