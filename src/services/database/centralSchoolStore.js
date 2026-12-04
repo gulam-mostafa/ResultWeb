@@ -437,12 +437,7 @@ const activityScaleFor = (resultsTree, activityTree, configTree, sourceClassId, 
   const cacheKey = `${classKey(sourceClassId)}|${termId}|${subjectId}`;
   if (scaleCache.has(cacheKey)) return scaleCache.get(cacheKey);
   const config = asRecord(asRecord(configTree)?.[classKey(sourceClassId)]);
-  const scaleNode = asRecord(config.activityScale);
-  const byTerm = Number(scaleNode?.[termId]);
-  const bySubject = Number(asRecord(scaleNode?.[subjectId])?.[termId]);
-  const manual = Number.isFinite(byTerm) && byTerm > 0
-    ? byTerm
-    : (Number.isFinite(bySubject) && bySubject > 0 ? bySubject : NaN);
+  const manual = Number(asRecord(config.activityScale)?.[subjectId]?.[termId]);
   const classNode = asRecord(resultsTree?.[classKey(sourceClassId)]);
   const termNode = asRecord(classNode[termId === 'annual' ? 'final' : termId]);
   const activities = normalizeActivities(

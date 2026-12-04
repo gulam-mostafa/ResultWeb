@@ -163,25 +163,34 @@ export default function ResultsPage() {
     [getResultConfig, classId],
   );
 
-  // ---------- গাঠনিক পারসেন্ট (এই শ্রেণি + প্রান্তিক, সব শিক্ষার্থী) ----------
+  // ---------- গাঠনিক পারসেন্ট (এই শ্রেণি + প্রান্তিক + বিষয়, সব শিক্ষার্থী) ----------
   // পারসেন্ট শুধু এখানেই সেট করা যায়; অ্যাক্টিভিটি পেজে এর কোনো কার্ড নেই।
-  // সংখ্যাটা কমানোর হার — ৫০ লিখলে অর্ধেক হয়, ১০০ লিখলে ০ হয়।
-  // অটো কমানো হয় না — সংখ্যা না বসালে কোনো পরিবর্তন নেই।
+  // বিষয় বেছে নিতে হয় — সব বিষয়ে একসাথে কমে না। সংখ্যাটা কমানোর হার —
+  // ৫০ লিখলে অর্ধেক হয়, ১০০ লিখলে ০ হয়। অটো কমানো হয় না — সংখ্যা না
+  // বসালে কোনো পরিবর্তন নেই।
+  const [percentSubjectId, setPercentSubjectId] = useState('');
   const [percentInput, setPercentInput] = useState('');
   const [savingPercent, setSavingPercent] = useState(false);
-  const termPercent = useMemo(() => {
+  const percentSubjects = Array.isArray(config?.subjects) ? config.subjects : [];
+  useEffect(() => {
+    if (!percentSubjects.length) return;
+    if (!percentSubjects.some((subject) => subject?.id === percentSubjectId)) {
+      setPercentSubjectId(percentSubjects[0].id);
+    }
+  }, [percentSubjects, percentSubjectId]);
+  const subjectPercent = useMemo(() => {
     const termId = activeTab.termId;
-    if (!termId) return null;
-    const value = Number(config?.activityScale?.[termId]);
-    return Number.isFinite(value) && value > 0 ? value : null;
-  }, [config, activeTab.termId]);
+    if (!termId || !percentSubjectId) return null;
+    const value = Number(config?.activityScale?.[percentSubjectId]?.[termId]);
+    return Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
+  }, [config, activeTab.termId, percentSubjectId]);
   const percentLocked = Boolean(isReadOnly || isClassLocked(classId));
   useEffect(() => {
-    setPercentInput(termPercent !== null ? String(termPercent) : '');
-  }, [classId, activeTab.termId, termPercent]);
-  const saveTermPercent = async () => {
+    setPercentInput(subjectPercent !== null ? String(subjectPercent) : '');
+  }, [classId, activeTab.termId, percentSubjectId, subjectPercent]);
+  const saveSubjectPercent = async () => {
     const termId = activeTab.termId;
-    if (!termId || percentLocked || savingPercent) return;
+    if (!termId || !percentSubjectId || percentLocked || savingPercent) return;
     const percent = toActivityMark(percentInput);
     if (percent === null || percent < 0 || percent > 100) {
       toast.error('০ থেকে ১০০-এর মধ্যে পারসেন্ট দিন।');
@@ -191,7 +200,10 @@ export default function ResultsPage() {
     try {
       const result = await saveResultConfig(classId, {
         ...config,
-        activityScale: { ...(config?.activityScale ?? {}), [termId]: percent },
+        activityScale: {
+          ...(config?.activityScale ?? {}),
+          [percentSubjectId]: { ...(config?.activityScale?.[percentSubjectId] ?? {}), [termId]: percent },
+        },
       });
       if (result?.synced === false) {
         toast.error('পারসেন্ট সংরক্ষণ হয়নি — আবার চেষ্টা করুন।');
@@ -202,13 +214,18 @@ export default function ResultsPage() {
       setSavingPercent(false);
     }
   };
-  const clearTermPercent = async () => {
+  const clearSubjectPercent = async () => {
     const termId = activeTab.termId;
-    if (!termId || percentLocked || savingPercent) return;
+    if (!termId || !percentSubjectId || percentLocked || savingPercent) return;
     setSavingPercent(true);
     try {
       const scale = { ...(config?.activityScale ?? {}) };
-      delete scale[termId];
+      if (scale[percentSubjectId]) {
+        const perTerm = { ...scale[percentSubjectId] };
+        delete perTerm[termId];
+        if (Object.keys(perTerm).length) scale[percentSubjectId] = perTerm;
+        else delete scale[percentSubjectId];
+      }
       const result = await saveResultConfig(classId, { ...config, activityScale: scale });
       if (result?.synced === false) {
         toast.error('পারসেন্ট সরানো যায়নি — আবার চেষ্টা করুন।');
@@ -766,6 +783,17 @@ export default function ResultsPage() {
             <label htmlFor="result-term-percent" className="text-sm font-bold text-slate-700 dark:text-slate-200">
               গাঠনিক পারসেন্ট
             </label>
+            <select
+              className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-bold dark:border-slate-600 dark:bg-slate-800"
+              aria-label="কোন বিষয়ের পারসেন্ট"
+              value={percentSubjectId}
+              disabled={percentLocked}
+              onChange={(event) => setPercentSubjectId(event.target.value)}
+            >
+              {percentSubjects.map((subject) => (
+                <option key={subject.id} value={subject.id}>{subject.name}</option>
+              ))}
+            </select>
             <input
               id="result-term-percent"
               type="text"
@@ -780,25 +808,25 @@ export default function ResultsPage() {
             <button
               type="button"
               disabled={percentLocked || savingPercent}
-              onClick={saveTermPercent}
+              onClick={saveSubjectPercent}
               className="rounded-lg bg-brand-700 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"
             >
               {savingPercent ? 'সংরক্ষণ হচ্ছে…' : 'সেট করুন'}
             </button>
-            {termPercent !== null ? (
+            {subjectPercent !== null ? (
               <button
                 type="button"
                 disabled={percentLocked || savingPercent}
-                onClick={clearTermPercent}
+                onClick={clearSubjectPercent}
                 className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:border-brand-400 dark:border-slate-600 dark:text-slate-200"
               >
                 সরান
               </button>
             ) : null}
             <span className="text-xs text-slate-500">
-              {termPercent !== null
-                ? `এই প্রান্তিকে সব শিক্ষার্থীর গাঠনিক নম্বর ${toBanglaNumber(termPercent)}% কমে হিসাব হচ্ছে।`
-                : 'কত পারসেন্ট কমবে লিখুন — ৫০ লিখলে অর্ধেক হবে, ১০০ লিখলে ০ হবে (০ মানে কোনো পরিবর্তন নেই)।'}
+              {subjectPercent !== null
+                ? `এই প্রান্তিকে সব শিক্ষার্থীর ${percentSubjects.find((subject) => subject.id === percentSubjectId)?.name ?? ''} গাঠনিক নম্বর ${toBanglaNumber(subjectPercent)}% কমে হিসাব হচ্ছে।`
+                : 'কোন বিষয়ের গাঠনিক কত পারসেন্ট কমবে লিখুন — ৫০ লিখলে অর্ধেক হবে, ১০০ লিখলে ০ হবে (০ মানে কোনো পরিবর্তন নেই)।'}
             </span>
           </div>
         ) : null}

@@ -77,7 +77,7 @@ export function normalizeActivities(input) {
   const rows = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   return Object.entries(rows)
     .map(([id, row]) => normalizeActivity(row, id))
-    .filter((row) => row && row.name)
+    .filter((row) => row && Object.keys(row.marks ?? {}).length > 0)
     .sort((a, b) => String(b.createdAt || b.date || '').localeCompare(String(a.createdAt || a.date || '')));
 }
 
@@ -127,16 +127,13 @@ export function effectiveFormative({ rawFormative, activityTotal, scalePercent, 
 }
 
 /** রেজাল্ট কনফিগ থেকে ম্যানুয়াল পারসেন্ট (`activityScale`) পড়া।
- * আগে শ্রেণি+প্রান্তিকের একক মান (`activityScale[termId]` — রেজাল্ট পেজে
- * সেট করা), না থাকলে পুরনো বিষয়ভিত্তিক মান (`activityScale[subjectId][termId]`)।
- * সংখ্যাটা কমানোর হার (৫০ = অর্ধেক কমবে, ১০০ = ০ হবে)।
+ * বিষয়ভিত্তিক মান (`activityScale[subjectId][termId]`) — রেজাল্ট পেজে
+ * বিষয় বেছে সেট করা হয়। সংখ্যাটা কমানোর হার (৫০ = অর্ধেক কমবে, ১০০ = ০ হবে)।
  */
 export function manualScalePercent(config, subjectId, termId) {
-  const scale = config?.activityScale ?? {};
-  const byTerm = Number(scale?.[termId]);
-  if (Number.isFinite(byTerm) && byTerm > 0) return byTerm;
-  const bySubject = Number(scale?.[subjectId]?.[termId]);
-  return Number.isFinite(bySubject) && bySubject > 0 ? bySubject : null;
+  const value = config?.activityScale?.[subjectId]?.[termId];
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric >= 0 && numeric <= 100 ? numeric : null;
 }
 
 /** এক বছরের সব অ্যাক্টিভিটি (কাঁচা গাছ) সাবস্ক্রাইব করা। */
