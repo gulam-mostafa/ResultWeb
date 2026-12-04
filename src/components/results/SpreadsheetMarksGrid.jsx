@@ -167,6 +167,8 @@ export default function SpreadsheetMarksGrid({
 
   const [drafts, setDrafts] = useState({});
   const draftsRef = useRef(drafts);
+  // entries-এর সর্বশেষ কপি — sync effect ও commitCell এখান থেকে নেয়।
+  const entriesRef = useRef({});
   const pendingRef = useRef({});
   const editingKey = useRef(null);
   const gridRef = useRef(null);
@@ -266,7 +268,24 @@ export default function SpreadsheetMarksGrid({
     onEntry?.(studentId, fieldKey, termForTab, value);
   }, [setMark, onEntry, termForTab]);
 
-  const commitCell = useCallback((studentId, fieldKey, inputValue) => {
+  /**
+   * ঘরে দেখানো কার্যকর নম্বর (মূল + অ্যাক্টিভিটি, পারসেন্টে স্কেল করা) থেকে
+   * কাঁচা নম্বর বের করা — সেভ হয় কাঁচা নম্বরই। কার্যকর = (কাঁচা + অ্যাক্টিভিটি)
+   * × স্কেল / ১০০, তাই কাঁচা = কার্যকর × ১০০ / স্কেল − অ্যাক্টিভিটি।
+   */
+  const effectiveToRaw = (typedValue, entry, component) => {
+    if (component !== 'formative' || !entry) return typedValue;
+    const effective = Number(toEnglishNumber(String(typedValue ?? '')));
+    if (!Number.isFinite(effective)) return typedValue;
+    const activity = Number(entry.activityTotal) || 0;
+    const scale = Number(entry.activityScalePercent);
+    if (!Number.isFinite(scale) || scale <= 0) return typedValue;
+    const raw = (effective * 100) / scale - activity;
+    if (!Number.isFinite(raw)) return typedValue;
+    return String(Math.max(0, Math.round(raw * 100) / 100));
+  };
+
+  const commitCell = useCallback((studentId, fieldKey, inputValue, entry = null) => {
     const key = cellKey(studentId, fieldKey);
     const hasDraft = Object.prototype.hasOwnProperty.call(draftsRef.current, key);
     const raw = hasDraft ? draftsRef.current[key] : inputValue;
@@ -275,7 +294,12 @@ export default function SpreadsheetMarksGrid({
     const value = String(raw);
     // Pin the committed value until the store echoes it back (no flicker / no wipe).
     pendingRef.current[key] = { value, at: Date.now() };
-    writeCell(studentId, fieldKey, value);
+    // ঘরে কার্যকর নম্বর (মূল + অ্যাক্টিভিটি) দেখায় — সেভের সময় সেটাকে
+    // কাঁচা নম্বরে ফিরিয়ে নিতে হয়, নইলে অ্যাক্টিভিটি দুবার যোগ হতো।
+    const parts = String(fieldKey).split(':');
+    const component = parts[1] ?? '';
+    const resolvedEntry = entry ?? entriesRef.current?.[studentId]?.[parts[0]];
+    writeCell(studentId, fieldKey, effectiveToRaw(value, resolvedEntry, component));
   }, [writeCell]);
 
   // Store → local sync. A focused cell is never touched; a committed cell keeps its
@@ -292,9 +316,16 @@ export default function SpreadsheetMarksGrid({
         ordered.forEach((column) => {
           const key = cellKey(student.id, column.key);
           const remote = displayValue(marks?.[student?.id]?.[column.key]?.[termForTab]);
+          // ঘরে যা দেখায় (গাঠনিকের ক্ষেত্রে কার্যকর নম্বর) সেটাই ড্রাফটে বসে —
+          // কাঁচা নম্বর বসালে ক্লিকে নম্বর বদলে যেত।
+          const columnEntry = entriesRef.current?.[student.id]?.[column.subjectId];
+          const shown = column.component === 'formative'
+            && columnEntry?.formative !== null && columnEntry?.formative !== undefined
+            ? displayValue(columnEntry.formative)
+            : remote;
           if (editingKey.current === key || focusedKey === key) {
-            if (!Object.prototype.hasOwnProperty.call(next, key) && remote !== '') {
-              next[key] = remote;
+            if (!Object.prototype.hasOwnProperty.call(next, key) && shown !== '') {
+              next[key] = shown;
               changed = true;
             }
             return;
@@ -315,8 +346,8 @@ export default function SpreadsheetMarksGrid({
             }
             return;
           }
-          if (Object.prototype.hasOwnProperty.call(next, key) && next[key] !== remote) {
-            next[key] = remote;
+          if (Object.prototype.hasOwnProperty.call(next, key) && next[key] !== shown) {
+            next[key] = shown;
             changed = true;
           }
         });
@@ -387,6 +418,7 @@ export default function SpreadsheetMarksGrid({
     });
     return map;
   }, [safeStudents, config, marks, entryTerm, passMark, activityFor]);
+  entriesRef.current = entries;
 
   const goldenOf = (studentId) => {
     const subjects = Array.isArray(config?.subjects) ? config.subjects : [];
@@ -433,6 +465,8 @@ export default function SpreadsheetMarksGrid({
       invalid,
     });
     const groupStyle = GROUP_STYLE[field.component] ?? GROUP_STYLE.single;
+    // অ্যাক্টিভিটি মূল ঘরেই যোগ হয় (valueOf কার্যকর নম্বর দেখায়) — আলাদা
+    // (+৫) চিহ্ন দেখানো হয় না।
     return (
       <span className="flex min-w-0 flex-1 items-center gap-1">
         <input
@@ -448,13 +482,18 @@ export default function SpreadsheetMarksGrid({
           onFocus={(event) => {
             editingKey.current = key;
             if (!Object.prototype.hasOwnProperty.call(draftsRef.current, key)) {
-              // এডিটের সময় কাঁচা নম্বরটাই বসে (দেখানো কার্যকর নম্বর নয়) —
-              // নইলে কার্যকর নম্বরটাই কাঁচা হিসেবে সেভ হয়ে যেত।
-              changeDraft(key, displayValue(marks?.[student.id]?.[field.key]?.[termForTab]));
+              // ঘরে কার্যকর নম্বরই দেখায় — ক্লিক করলেও সেই নম্বরটাই বসে
+              // (কাঁচা নম্বর নয়), নইলে ক্লিকে নম্বর বদলে যেত। সেভের সময়
+              // কার্যকর থেকে কাঁচা বের করে নেওয়া হয় (commitCell)।
+              const shown = field.component === 'formative'
+                && entry?.formative !== null && entry?.formative !== undefined
+                ? displayValue(entry.formative)
+                : displayValue(marks?.[student.id]?.[field.key]?.[termForTab]);
+              changeDraft(key, shown);
             }
           }}
           onChange={(event) => changeDraft(key, event.target.value)}
-          onBlur={(event) => commitCell(student.id, field.key, event.currentTarget.value)}
+          onBlur={(event) => commitCell(student.id, field.key, event.currentTarget.value, entry)}
           onKeyDown={move}
         />
       </span>
@@ -863,3 +902,5 @@ export default function SpreadsheetMarksGrid({
     </div>
   );
 }
+
+
