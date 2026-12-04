@@ -303,7 +303,10 @@ export default function StudentActivityPage() {
 
   const removeActivity = async (activity) => {
     if (!activity?.id || saving) return;
-    if (!window.confirm(`"${activity.name || 'নাম ছাড়া অ্যাক্টিভিটি'}" অ্যাক্টিভিটিটি মুছে ফেলবেন? এর নম্বরগুলো মূল রেজাল্ট থেকে সরে যাবে।`)) return;
+    const confirmText = activity.applied
+      ? `"${activity.name || 'নাম ছাড়া অ্যাক্টিভিটি'}" মুছে ফেলবেন? যোগ করা নম্বরগুলো গাঠনিক ঘর থেকে বিয়োগ হবে।`
+      : `"${activity.name || 'নাম ছাড়া অ্যাক্টিভিটি'}" (পুরনো পদ্ধতির রেকর্ড) মুছে ফেলবেন? এটা শুধু তালিকা থেকে মুছবে — ঘরের নম্বর বদলাবে না।`;
+    if (!window.confirm(confirmText)) return;
     const sectionIds = [...new Set(Object.keys(activity.marks ?? {}).map((id) => studentById.get(id)?.section).filter(Boolean))];
     setSaving(true);
     try {
@@ -547,7 +550,14 @@ export default function StudentActivityPage() {
                 <li key={activity.id} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-sm font-bold">{activity.name || 'নাম ছাড়া অ্যাক্টিভিটি'}</p>
+                      <p className="text-sm font-bold">
+                        {activity.name || 'নাম ছাড়া অ্যাক্টিভিটি'}
+                        {activity.applied ? null : (
+                          <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+                            পুরনো — ঘরে যোগ হয়নি
+                          </span>
+                        )}
+                      </p>
                       <p className="mt-0.5 text-xs text-slate-500">
                         {formatDate(activity.date)}
                         {activity.createdBy?.name ? ` • দিয়েছেন: ${activity.createdBy.name}` : ''}

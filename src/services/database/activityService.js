@@ -86,22 +86,16 @@ export function normalizeActivities(input) {
 /** একজন শিক্ষার্থীর মোট অ্যাক্টিভিটি (এক বিষয় + এক টার্মের সব অ্যাক্টিভিটি মিলিয়ে)। */
 export function activityTotalFor(activities, studentId) {
   if (!studentId) return 0;
-  return (Array.isArray(activities) ? activities : []).reduce(
-    (sum, activity) => (activity?.applied ? sum : sum + (Number(activity?.marks?.[studentId]) || 0)),
-    0,
-  );
+  // অ্যাক্টিভিটির নম্বর এখন সরাসরি মূল গাঠনিক ঘরে বসে (`applyDeltaToCell`),
+  // তাই আলাদা করে আর যোগ হয় না — নইলে ঘরে একটা সংখ্যা, ক্লিক করলে আরেকটা দেখাত।
+  return 0;
 }
 
 /** এক (শ্রেণি, বিষয়, টার্ম)-এর সব শিক্ষার্থীর মোট অ্যাক্টিভিটি — `{ [studentId]: total }`। */
-export function activityTotalsByStudent(activities) {
-  const out = {};
-  (Array.isArray(activities) ? activities : []).forEach((activity) => {
-    if (activity?.applied) return; // ইতিমধ্যে মূল ঘরে যোগ হয়েছে
-    Object.entries(activity?.marks ?? {}).forEach(([studentId, value]) => {
-      out[studentId] = round2((out[studentId] || 0) + (Number(value) || 0));
-    });
-  });
-  return out;
+export function activityTotalsByStudent() {
+  // সবসময় খালি: নম্বর মূল ঘরেই আছে। পুরনো (applied চিহ্নহীন) রেকর্ডও গণনায় ধরা হয় না,
+  // নইলে সেগুলো জমে সব ঘর পূর্ণমানে (৩০) আটকে দিত। রেকর্ডগুলো শুধু ইতিহাস হিসেবে থাকে।
+  return {};
 }
 
 /**
