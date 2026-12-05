@@ -195,7 +195,12 @@ export default function ResultsPage() {
       return;
     }
     const subject = percentSubjects.find((item) => item?.id === percentSubjectId);
-    const roster = studentsByClass?.[classId] ?? [];
+    // যেই শাখা সিলেক্ট আছে শুধু সেই শাখারই হবে — ক সিলেক্ট থাকলে খ-এর হবে না,
+    // খ সিলেক্ট থাকলে ক-এর হবে না (গ্রিডে যেই শাখা দেখায় সেই শাখাই)।
+    const roster = (studentsByClass?.[classId] ?? []).filter((student) => {
+      if (!sectionFilter) return true;
+      return (String(student.section ?? '').trim() || DEFAULT_SECTION_ID) === sectionFilter;
+    });
     let changed = 0;
     let noMark = 0;
     setSavingPercent(true);
@@ -224,7 +229,7 @@ export default function ResultsPage() {
         toast.error('কারো গাঠনিক বদলায়নি — নম্বর নেই বা সবাই আগেই পূর্ণমানে আছে।');
         return;
       }
-      toast.success(`${toBanglaNumber(changed)} জনের ${subject?.name ?? ''} গাঠনিক ${toBanglaNumber(scale)}% করে দেওয়া হয়েছে।`);
+      toast.success(`${toBanglaNumber(changed)} জনের ${subject?.name ?? ''} গাঠনিক ${toBanglaNumber(scale)}% করে দেওয়া হয়েছে${sectionFilter ? ` (শাখা ${sectionFilter})` : ''}।`);
       setPercentInput('');
     } finally {
       setSavingPercent(false);
