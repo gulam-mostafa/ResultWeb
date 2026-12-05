@@ -175,6 +175,8 @@ export default function ResultsPage() {
   const [percentSubjectId, setPercentSubjectId] = useState('');
   const [percentInput, setPercentInput] = useState('');
   const [savingPercent, setSavingPercent] = useState(false);
+  // রাউন্ড ফিগার — ডিফল্টে আনটিক; টিক থাকলে পারসেন্টের ফল পূর্ণ সংখ্যা হয়।
+  const [percentRoundFigure, setPercentRoundFigure] = useState(false);
   const percentSubjects = (Array.isArray(config?.subjects) ? config.subjects : [])
     .filter((subject) => subject?.id && canTeacherEditSubject(user, classId, subject.id, null));
   useEffect(() => {
@@ -202,7 +204,9 @@ export default function ResultsPage() {
         if (!canTeacherEditSubject(user, classId, percentSubjectId, student?.section ?? null)) return;
         const current = toActivityMark(marks?.[student.id]?.[`${percentSubjectId}:formative`]?.[termId]);
         if (current === null) { noMark += 1; return; }
-        const next = applyScaleToMark(current, scale);
+        const scaled = applyScaleToMark(current, scale);
+        // রাউন্ড ফিগার টিক থাকলে পূর্ণ সংখ্যা (নিয়ম অনুযায়ী — ৮.৫ → ৯, ৩.৫ → ৪)।
+        const next = percentRoundFigure && scaled !== null ? Math.round(scaled) : scaled;
         if (next === null || next === current) return;
         setMark(student.id, `${percentSubjectId}:formative`, termId, next);
         changed += 1;
@@ -795,6 +799,16 @@ export default function ResultsPage() {
               disabled={percentLocked}
               onChange={(event) => setPercentInput(event.target.value)}
             />
+            <label className="flex items-center gap-1.5 text-sm font-semibold text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={percentRoundFigure}
+                disabled={percentLocked}
+                onChange={(event) => setPercentRoundFigure(event.target.checked)}
+                className="h-4 w-4 accent-brand-700"
+              />
+              রাউন্ড ফিগার
+            </label>
             <button
               type="button"
               disabled={percentLocked || savingPercent}

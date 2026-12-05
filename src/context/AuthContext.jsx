@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { MEMBER_STATUS, ROLES, STORAGE_KEYS } from '../utils/constants.js';
-import { createSession, readSession, persistSession, clearSession, landingRouteFor, verifyEmisCredentials } from '../services/authService.js';
+import { createSession, readSession, persistSession, clearSession, landingRouteFor, verifyEmisCredentials, refreshSessionExpiry } from '../services/authService.js';
 import { ensureSchoolProfile, readSchoolProfile } from '../services/database/schoolProfileService.js';
 import { executePendingLeave, readMember, registerMember, subscribeMembers, updateMemberLeaveIntent } from '../services/database/memberService.js';
 import { archiveAndRemoveAccount } from '../services/database/accountDeletionService.js';
@@ -159,6 +159,11 @@ export function AuthProvider({ children }) {
   }, [user?.schoolId, user?.role, user?.divisionId, user?.districtId, user?.upazilaId]);
 
   useEffect(() => { if (session) persistSession(session); }, [session]);
+
+  // লগ আউট হবে না — অ্যাপ খুললেই সেশনের ৩০ দিনের মেয়াদ নতুন করে শুরু হয়।
+  useEffect(() => {
+    setSession((current) => refreshSessionExpiry(current));
+  }, []);
 
   useEffect(() => {
     if (user?.role !== ROLES.SCHOOL_ADMIN || !user.schoolId || !user.uid || user.isBypass) return undefined;

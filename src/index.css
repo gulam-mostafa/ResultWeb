@@ -165,9 +165,10 @@
     display: none;
   }
 
-  /* Spreadsheet cell – clear input boundary + active focus ring at 100% zoom. */
+  /* Spreadsheet cell – clear input boundary + active focus ring at 100% zoom.
+   * সংখ্যা যত বড় হবে ঘর তত বড় হবে — কোনো সংখ্যা লুকানো যাবে না। */
   .mark-cell {
-    @apply h-9 w-full rounded-md border border-slate-300 bg-white px-1.5 text-center text-sm font-semibold
+    @apply h-9 w-auto rounded-md border border-slate-300 bg-white px-1.5 text-center text-sm font-semibold
       text-slate-800 tabular shadow-sm transition
       hover:border-brand-400
       focus:border-brand-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/35
@@ -175,6 +176,9 @@
       dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-brand-400
       dark:focus:border-brand-400 dark:focus:bg-slate-800 dark:disabled:border-slate-700 dark:disabled:bg-slate-900/60
       dark:disabled:text-slate-500;
+    /* ঘরটা সংখ্যার মাপে বড় হয় (পুরনো ব্রাউজারে `size` অ্যাট্রিবিউটই মাপ দেয়)। */
+    field-sizing: content;
+    min-width: 3.25rem;
   }
 
   /* গাঠনিক মূল্যায়ন cells — sky tint so the group is unmistakable. */

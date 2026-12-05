@@ -11,6 +11,23 @@ import SignUpForm from './SignUpForm.jsx';
 
 const CLASS_OPTIONS = Array.isArray(CLASS_LEVELS) ? CLASS_LEVELS.filter((item) => item && item.id) : [];
 const DEFAULT_DIR = { divisionId: 'dhaka', districtId: 'gazipur', upazilaId: 'gazipur-sadar', schoolId: '' };
+// শেষবারের স্কুল মনে রাখা — পরের বার ওই স্কুলটাই সিলেক্ট হয়ে থাকবে।
+const LAST_DIRECTORY_KEY = 'resultweb:last-directory:v1';
+const readLastDirectory = () => {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(LAST_DIRECTORY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      divisionId: String(parsed.divisionId || DEFAULT_DIR.divisionId),
+      districtId: String(parsed.districtId || DEFAULT_DIR.districtId),
+      upazilaId: String(parsed.upazilaId || DEFAULT_DIR.upazilaId),
+      schoolId: String(parsed.schoolId || ''),
+    };
+  } catch { return null; }
+};
 
 export default function AuthHome() {
   const auth = useAuth() || {};
@@ -18,7 +35,7 @@ export default function AuthHome() {
   const navigate = useNavigate();
   const [tab, setTab] = useState('login');
   const [kind, setKind] = useState('teacher');
-  const [directory, setDirectory] = useState(DEFAULT_DIR);
+  const [directory, setDirectory] = useState(() => readLastDirectory() ?? DEFAULT_DIR);
   const [schools, setSchools] = useState([]);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
@@ -39,6 +56,15 @@ export default function AuthHome() {
     try { return findGeoNames?.(safeDirectory.divisionId, safeDirectory.districtId, safeDirectory.upazilaId) ?? {}; }
     catch { return {}; }
   }, [safeDirectory.divisionId, safeDirectory.districtId, safeDirectory.upazilaId]);
+
+  // স্কুল সিলেক্ট করলেই মনে রাখা — পরের বার ডিফল্টে ওই স্কুলটাই থাকবে।
+  useEffect(() => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(LAST_DIRECTORY_KEY, JSON.stringify(safeDirectory));
+      }
+    } catch {}
+  }, [safeDirectory.divisionId, safeDirectory.districtId, safeDirectory.upazilaId, safeDirectory.schoolId]);
 
   useEffect(() => {
     const location = safeDirectory;
@@ -122,14 +148,44 @@ export default function AuthHome() {
       } else {
         const account = await loginFirebaseAccount(identity, password);
         if (kind === 'teacher') {
-          if (!school) throw new Error('বিদ্যালয় নির্বাচন করুন।');
-          const result = await auth.signInTeacher?.({ school, uid: account.uid, email: account.email, identity });
-          if (result?.ok) navigate(result.redirectTo || '/dashboard', { replace: true });
-          else {
-            // অ্যাকাউন্ট আছে কিন্তু এই বিদ্যালয়ের সদস্য নন — নতুন অ্যাকাউন্ট
-            // ছাড়াই আবেদন করার প্রস্তাব দেখান।
-            if (result?.canApply) setApplyOffer({ school, account });
-            setNotice(result?.message || 'এই বিদ্যালয়ে শিক্ষক অ্যাকাউন্ট পাওয়া যায়নি।');
+          if (adding) {
+            // লগিন থেকেই আরেকটি নতুন স্কুল — আগের অ্যাকাউন্ট দিয়েই
+            // (registerFirebaseAccount নয়, তাই email-already-in-use হবে না)।
+            // নতুন স্কুলের ফাউন্ডার/অ্যাডমিন হয়ে সরাসরি ড্যাশবোর্ডে যাবেন;
+            // আগের স্কুলের কিছুই বদলাবে না।
+            if (!fullName.trim()) throw new Error('পূর্ণ নাম লিখুন।');
+            if (!newName.trim()) throw new Error('নতুন বিদ্যালয়ের নাম লিখুন।');
+            if (!safeDirectory.divisionId || !safeDirectory.districtId || !safeDirectory.upazilaId) {
+              throw new Error('বিভাগ, জেলা ও উপজেলা নির্বাচন করুন।');
+            }
+            const schoolId = buildSchoolId(safeDirectory, newName.trim());
+            if (!schoolId) throw new Error('বিদ্যালয়ের নাম থেকে আইডি তৈরি করা যায়নি; অন্য নাম দিন।');
+            const schoolRef = {
+              divisionId: safeDirectory.divisionId,
+              districtId: safeDirectory.districtId,
+              upazilaId: safeDirectory.upazilaId,
+              schoolId,
+            };
+            const created = { id: schoolRef.schoolId, name: newName.trim(), ...schoolRef };
+            setSchools((current) => current.some((item) => item?.id === created.id) ? current : [...current, created]);
+            setDirectory((current) => ({ ...(current ?? DEFAULT_DIR), schoolId: created.id }));
+            const result = await registerTeacher?.({
+              school: created, name: fullName.trim(), designation,
+              location: { divisionId: safeDirectory.divisionId, districtId: safeDirectory.districtId, upazilaId: safeDirectory.upazilaId, ...geoNames },
+              isNewSchool: true, uid: account.uid, email: account.email, phone: identity,
+            });
+            if (result?.ok) navigate(result.redirectTo || '/dashboard', { replace: true });
+            else setNotice(result?.message || 'প্রবেশ করা যায়নি।');
+          } else {
+            if (!school) throw new Error('বিদ্যালয় নির্বাচন করুন।');
+            const result = await auth.signInTeacher?.({ school, uid: account.uid, email: account.email, identity });
+            if (result?.ok) navigate(result.redirectTo || '/dashboard', { replace: true });
+            else {
+              // অ্যাকাউন্ট আছে কিন্তু এই বিদ্যালয়ের সদস্য নন — নতুন অ্যাকাউন্ট
+              // ছাড়াই আবেদন করার প্রস্তাব দেখান।
+              if (result?.canApply) setApplyOffer({ school, account });
+              setNotice(result?.message || 'এই বিদ্যালয়ে শিক্ষক অ্যাকাউন্ট পাওয়া যায়নি।');
+            }
           }
         } else {
           const result = signInWithRole?.(ROLES.STUDENT, { schoolId: school?.id || safeDirectory.schoolId, schoolName: school?.name || '', uid: account.uid, email: account.email, studentId: `student-${account.uid}` });
@@ -161,8 +217,11 @@ export default function AuthHome() {
             schools={safeSchools}
             adding={adding}
             onAddSchool={handleAddSchool}
+            onCancelAdd={() => setAdding(false)}
             newName={newName}
             onNewNameChange={setNewName}
+            fullName={fullName}
+            onFullNameChange={setFullName}
             identity={identity}
             onIdentityChange={setIdentity}
             password={password}

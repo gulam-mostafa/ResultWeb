@@ -467,8 +467,11 @@ export default function SpreadsheetMarksGrid({
     const groupStyle = GROUP_STYLE[field.component] ?? GROUP_STYLE.single;
     // অ্যাক্টিভিটি মূল ঘরেই যোগ হয় (valueOf কার্যকর নম্বর দেখায়) — আলাদা
     // (+৫) চিহ্ন দেখানো হয় না।
+    // সংখ্যা যত বড় হবে ঘর তত বড় হবে — `size` পুরনো ব্রাউজারের ফলব্যাক,
+    // আধুনিক ব্রাউজারে `.mark-cell`-এর `field-sizing: content` মাপ দেয়।
+    const inputSize = Math.max(3, String(value ?? '').length + 1);
     return (
-      <span className="flex min-w-0 flex-1 items-center gap-1">
+      <span className="flex min-w-0 flex-1 items-center justify-center gap-1">
         <input
           data-grid="true"
           data-grid-key={key}
@@ -477,6 +480,7 @@ export default function SpreadsheetMarksGrid({
           disabled={cellDisabled}
           type="text"
           inputMode="decimal"
+          size={inputSize}
           className={clsx('mark-cell min-w-0 flex-1', groupStyle.input, tone, invalid && 'mark-cell-invalid')}
           value={value}
           onFocus={(event) => {

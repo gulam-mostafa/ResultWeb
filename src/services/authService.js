@@ -102,6 +102,15 @@ export function isSessionValid(session) {
   return Date.now() < session.expiresAt;
 }
 
+/**
+ * সেশনের মেয়াদ নতুন করে ৩০ দিন করা — যতদিন অ্যাপ ব্যবহার করবেন, লগ আউট
+ * হবে না। টানা ৩০ দিন না খুললে আগের মতোই মেয়াদ শেষে লগ আউট হবে।
+ */
+export function refreshSessionExpiry(session) {
+  if (!isSessionValid(session)) return session;
+  return { ...session, expiresAt: Date.now() + SESSION_DURATION_MS };
+}
+
 export function persistSession(session) {
   return writeJSON(STORAGE_KEYS.AUTH, session);
 }
