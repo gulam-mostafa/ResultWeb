@@ -7,6 +7,7 @@ import {
   CalendarCheck,
   FileText,
   GraduationCap,
+  MessageSquare,
   Lightbulb,
   Activity,
   Settings,
@@ -54,6 +55,13 @@ const NAV_ITEMS = [
     // Same annual-promotion entry point as the Students page, opened straight from
     // the Results section (`/results?promote=1`).
     promotion: { to: '/results?promote=1', label: 'বার্ষিক শ্রেণি উত্তরণ' },
+  },
+  {
+    to: '/sms',
+    label: 'এসএমএস',
+    icon: MessageSquare,
+    roles: ['super_admin', 'school_admin'],
+    hint: 'অভিভাবককে রেজাল্ট SMS',
   },
   {
     to: '/student-activity',

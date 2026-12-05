@@ -280,6 +280,26 @@ export const dbPaths = Object.freeze({
   suggestionsSchoolEntry: (schoolId, classId, subjectId, suggestionId) =>
     `suggestions/schools/${segment(schoolId)}/${segment(classId)}/${segment(subjectId)}/${segment(suggestionId)}`,
 
+  /* ---------------- SMS (result SMS) ---------------- */
+  /** `smsConfig/{schoolId}` — এক বিদ্যালয়ের SMS সেটিংস (মোড, প্রোভাইডার, নিজের চাবি)। */
+  smsConfig: (schoolId) => `smsConfig/${segment(schoolId)}`,
+  /** `smsTemplates/{schoolId}` — এক বিদ্যালয়ের SMS টেমপ্লেট। */
+  smsTemplates: (schoolId) => `smsTemplates/${segment(schoolId)}`,
+  smsTemplate: (schoolId, templateId) => `smsTemplates/${segment(schoolId)}/${segment(templateId)}`,
+  /** `smsCentral` — কেন্দ্রীয় বান্ডেল (ব্যালেন্স, রেট, Sender ID)। */
+  smsCentral: () => 'smsCentral',
+  /** `smsUsage/{schoolId}` — এক বিদ্যালয়ের মাসভিত্তিক SMS ব্যবহার। */
+  smsUsage: (schoolId) => `smsUsage/${segment(schoolId)}`,
+  smsUsageMonth: (schoolId, month) => `smsUsage/${segment(schoolId)}/${segment(month)}`,
+  /** `smsHistory/{schoolId}` — এক বিদ্যালয়ের পাঠানো SMS-এর রেকর্ড। */
+  smsHistory: (schoolId) => `smsHistory/${segment(schoolId)}`,
+  smsHistoryEntry: (schoolId, entryId) => `smsHistory/${segment(schoolId)}/${segment(entryId)}`,
+  /** `smsQueue/{schoolId}` — সময় ঠিক করে রাখা SMS জব। */
+  smsQueue: (schoolId) => `smsQueue/${segment(schoolId)}`,
+  smsQueueJob: (schoolId, jobId) => `smsQueue/${segment(schoolId)}/${segment(jobId)}`,
+  /** `phoneGateway/{schoolId}/status` — ফোন গেটওয়ের heartbeat { lastSeen, phone }। */
+  phoneGatewayStatus: (schoolId) => `phoneGateway/${segment(schoolId)}/status`,
+
   /* ---------------- Hierarchical school directory ---------------- */
   /** Full tenant tree root: `divisions/…/upazilas/…/schools/{schoolId}`. */
   schoolBase: (location) => getSchoolBasePath(location),

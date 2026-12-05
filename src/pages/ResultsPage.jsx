@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowUpRight, Download, FileSpreadsheet, FileText, Lock, Printer, Settings2, Sparkles, Unlock, Upload,
+  ArrowUpRight, Download, FileSpreadsheet, FileText, Lock, MessageSquare, Printer, Settings2, Sparkles, Unlock, Upload,
 } from 'lucide-react';
 
 import { useSchoolData } from '../context/SchoolDataContext.jsx';
@@ -91,6 +91,7 @@ export default function ResultsPage() {
   const { user, canManageStudents, canEditMarks, canPrintDocuments } = useAuth();
   const toast = useToast();
 
+  const navigate = useNavigate();
   const [classId, setClassId] = useState('c5');
   const [tabId, setTabId] = useState('term1');
   const [sectionFilter, setSectionFilter] = useState(DEFAULT_SECTION_ID);
@@ -690,6 +691,17 @@ export default function ResultsPage() {
           </label>
           <button type="button" className="btn-secondary" onClick={() => setSettingsOpen(true)}>
             <Settings2 size={15} /> বিষয় ও নম্বর সেটিংস
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            title="এই প্রান্তিকের রেজাল্ট অভিভাবককে SMS-এ পাঠান"
+            onClick={() => {
+              const term = activeTab?.termId || 'annual';
+              navigate(`/sms?term=${term}&class=${classId}&section=${encodeURIComponent(sectionFilter)}`);
+            }}
+          >
+            <MessageSquare size={15} /> এই প্রান্তিকের রেজাল্ট SMS পাঠান
           </button>
           {canManageStudents && (
             <>

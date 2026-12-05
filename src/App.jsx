@@ -50,6 +50,7 @@ import AdminPanelPage from './pages/AdminPanelPage.jsx';
 import TeacherDetailPage from './pages/TeacherDetailPage.jsx';
 import MyProfilePage from './pages/MyProfilePage.jsx';
 import StudentActivityPage from './pages/StudentActivityPage.jsx';
+import SmsPage from './pages/SmsPage.jsx';
 
 export default function App() {
   return <Routes>
@@ -63,6 +64,7 @@ export default function App() {
       <Route path="/dashboard" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><Dashboard /></ProtectedRoute>} />
       <Route path="/students" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><StudentsPage /></ProtectedRoute>} />
       <Route path="/results" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><ResultsPage /></ProtectedRoute>} />
+      <Route path="/sms" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><SmsPage /></ProtectedRoute>} />
       <Route path="/student-activity" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><StudentActivityPage /></ProtectedRoute>} />
       <Route path="/attendance" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><AttendancePage /></ProtectedRoute>} />
       <Route path="/documents" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><DocumentsPage /></ProtectedRoute>} />

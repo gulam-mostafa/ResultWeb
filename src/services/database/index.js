@@ -14,6 +14,8 @@ export * from './attendanceService.js';
 export * from './suggestionService.js';
 export * from './userAndVisitorService.js';
 export * from './datasetService.js';
+export * from '../sms/smsService.js';
+export * from '../sms/smsTemplates.js';
 /**
  * Central campus store — the one place that owns a school's
  * `profile` / `studentMaster` / `teachers` / `sessions/{year}` skeleton.

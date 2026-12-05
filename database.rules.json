@@ -86,6 +86,46 @@
         }
       }
     },
+    "smsConfig": {
+      "$schoolId": {
+        ".read": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schools').child($schoolId).child('status').val() === 'approved')",
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schools').child($schoolId).child('status').val() === 'approved')"
+      }
+    },
+    "smsTemplates": {
+      "$schoolId": {
+        ".read": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schools').child($schoolId).child('status').val() === 'approved')",
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schools').child($schoolId).child('status').val() === 'approved')"
+      }
+    },
+    "smsCentral": {
+      ".read": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('role').val() === 'school_admin')",
+      ".write": "auth != null && root.child('users').child(auth.uid).child('role').val() === 'super_admin'"
+    },
+    "smsUsage": {
+      "$schoolId": {
+        ".read": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schools').child($schoolId).child('status').val() === 'approved')",
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schools').child($schoolId).child('status').val() === 'approved')"
+      }
+    },
+    "smsHistory": {
+      "$schoolId": {
+        ".read": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schools').child($schoolId).child('status').val() === 'approved')",
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schools').child($schoolId).child('status').val() === 'approved')"
+      }
+    },
+    "smsQueue": {
+      "$schoolId": {
+        ".read": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schools').child($schoolId).child('status').val() === 'approved')",
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schools').child($schoolId).child('status').val() === 'approved')"
+      }
+    },
+    "phoneGateway": {
+      "$schoolId": {
+        ".read": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schools').child($schoolId).child('status').val() === 'approved')",
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('schools').child($schoolId).child('status').val() === 'approved')"
+      }
+    },
     "divisions": {
       "$divisionId": {
         "districts": {
