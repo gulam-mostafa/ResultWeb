@@ -27,10 +27,12 @@ import { parseStudentWorkbook } from '../services/excel/studentExcel.js';
 import { buildImportPlan } from '../utils/studentImportPlan.js';
 import { matchesStudentSearch } from '../utils/studentSearch.js';
 import { nextSessionYear } from '../services/database/sessionService.js';
+import { canRunPromotion } from '../utils/adminTier.js';
 
 export default function StudentsPage() {
   const { students, studentsByClass, sectionCounts, marks, schoolId, activeYear, viewYear, isReadOnly, isClassLocked, viewPromotionState, viewPromotionPending, viewPromotionCompleted, januaryWarning, autoPromotionNotice, advanceClassYear, undoClassPromotion, lockAllClasses, addStudent, importStudents, updateStudent, archiveStudent, restoreStudent, getStudentResult, getStudentClassRank, getClassRankMap, getTermResult, getClassAnalytics, getResultConfig, getRemark, executePromotion, getSectionsOfClass, getStudentsOfSection, addSection, renameSection, removeSection, isHydrating } = useSchoolData();
-  const { canManageStudents } = useAuth();
+  const { user, canManageStudents, isPlatformAdmin } = useAuth();
+  const promotionAllowed = canRunPromotion(user, isPlatformAdmin);
   const toast = useToast();
   const [tab, setTab] = useState('pre');
   const [section, setSection] = useState(DEFAULT_SECTION_ID);
@@ -356,11 +358,11 @@ export default function StudentsPage() {
           <Upload size={15} /> {parsing ? 'যাচাই হচ্ছে…' : 'এক্সেল আপলোড'}
           <input type="file" accept=".xlsx" className="hidden" onChange={handleUpload} disabled={parsing || isReadOnly} aria-label="শিক্ষার্থী এক্সেল আপলোড" />
         </label>
-        <button className="btn-secondary" onClick={() => setPromoting(true)} disabled={(isReadOnly && !canLatePromote) || !hasPendingClass} title={!hasPendingClass ? 'সব শ্রেণির প্রমোশন সম্পূর্ণ — শুধু আনলক করা যাবে' : (canLatePromote ? 'আগের সালের বাকি শ্রেণির প্রমোশন করা যাবে — শিক্ষার্থীরা সক্রিয় সালে যাবে' : (isReadOnly ? 'এই সালটি লক করা — প্রমোশন করা যাবে না' : undefined))}><ArrowUpRight size={15} /> বার্ষিক উত্তরণ</button>
+        <button className="btn-secondary" onClick={() => setPromoting(true)} disabled={!promotionAllowed || (isReadOnly && !canLatePromote) || !hasPendingClass} title={!hasPendingClass ? 'সব শ্রেণির প্রমোশন সম্পূর্ণ — শুধু আনলক করা যাবে' : (canLatePromote ? 'আগের সালের বাকি শ্রেণির প্রমোশন করা যাবে — শিক্ষার্থীরা সক্রিয় সালে যাবে' : (isReadOnly ? 'এই সালটি লক করা — প্রমোশন করা যাবে না' : undefined))}><ArrowUpRight size={15} /> বার্ষিক উত্তরণ</button>
         {showLockAll ? (
-          <button className="btn-secondary" onClick={handleLockAll} disabled={lockingAll} title="এই সালের সব শ্রেণি একসাথে লক হবে — যেটা যেমনি থাকুক না কেন"><Lock size={15} /> {lockingAll ? 'লক হচ্ছে…' : 'লক'}</button>
+          <button className="btn-secondary" onClick={handleLockAll} disabled={lockingAll || !promotionAllowed} title="এই সালের সব শ্রেণি একসাথে লক হবে — যেটা যেমনি থাকুক না কেন"><Lock size={15} /> {lockingAll ? 'লক হচ্ছে…' : 'লক'}</button>
         ) : (
-          <button className="btn-secondary" onClick={() => { setUnlockOnly(true); setPromoting(true); }} disabled={!hasCompletedClass} title={hasCompletedClass ? 'সম্পূর্ণ শ্রেণির প্রমোশন ফিরিয়ে আনলক করুন' : 'আনলক করার মতো সম্পূর্ণ শ্রেণি নেই — আগে কোনো শ্রেণির প্রমোশন সম্পূর্ণ করুন'}><Unlock size={15} /> আনলক করুন</button>
+          <button className="btn-secondary" onClick={() => { setUnlockOnly(true); setPromoting(true); }} disabled={!promotionAllowed || !hasCompletedClass} title={hasCompletedClass ? 'সম্পূর্ণ শ্রেণির প্রমোশন ফিরিয়ে আনলক করুন' : 'আনলক করার মতো সম্পূর্ণ শ্রেণি নেই — আগে কোনো শ্রেণির প্রমোশন সম্পূর্ণ করুন'}><Unlock size={15} /> আনলক করুন</button>
         )}
         <button className="btn-primary" onClick={() => setAdding(true)} disabled={isReadOnly || isClassLocked(tab)} title={isClassLocked(tab) ? 'এই শ্রেণির প্রমোশন সম্পূর্ণ হয়েছে — নতুন ভর্তি নেওয়া যাবে না' : undefined}><UserPlus size={15} /> নতুন ভর্তি</button>
       </>}

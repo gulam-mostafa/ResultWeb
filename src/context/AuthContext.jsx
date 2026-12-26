@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { MEMBER_STATUS, ROLES, STORAGE_KEYS } from '../utils/constants.js';
 import { createSession, readSession, persistSession, clearSession, landingRouteFor, verifyEmisCredentials, refreshSessionExpiry } from '../services/authService.js';
 import { ensureSchoolProfile, readSchoolProfile } from '../services/database/schoolProfileService.js';
@@ -13,7 +13,8 @@ import {
   getSchool,
 } from '../services/database/schoolRegistryService.js';
 import { resolveSchoolLocation, hydrateSchoolLocation, rememberSchoolLocation, dbPaths } from '../services/database/dbPaths.js';
-import { safeRead } from '../services/database/dbFallback.js';
+import { safeRead, safeRemove, safeSubscribe, safeWrite } from '../services/database/dbFallback.js';
+import { isFullAdminMember } from '../utils/adminTier.js';
 import { readJSON as readCache, writeJSON as writeCache } from '../services/storageService.js';
 
 const AuthContext = createContext(null);
@@ -128,6 +129,31 @@ function stampSession(session) {
   };
 }
 
+/** সুপার অ্যাডমিন/সুপার কো-অ্যাডমিন হিসেবে অন্য বিদ্যালয়ে ঢোকার অবস্থা যেখানে থাকে (শুধু এই ব্রাউজারে)। */
+const OWNER_SCHOOL_KEY = 'resultweb:owner-school:v1';
+
+const readOwnerSchool = () => {
+  try {
+    const raw = window.localStorage.getItem(OWNER_SCHOOL_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' && (parsed.schoolId || parsed.id) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeOwnerSchool = (school) => {
+  try {
+    if (school) window.localStorage.setItem(OWNER_SCHOOL_KEY, JSON.stringify(school));
+    else window.localStorage.removeItem(OWNER_SCHOOL_KEY);
+  } catch {
+    // সংরক্ষণ না হলেও এই সেশনে ঢোকা অবস্থা থাকবে।
+  }
+};
+
+/** ফোন নম্বরের শুধু সংখ্যা (খোঁজার সূচকের জন্য)। */
+const phoneDigitsOf = (phone) => String(phone ?? '').replace(/\D/g, '');
+
 export function AuthProvider({ children }) {
   // A restored session may predate the hierarchical paths, so it is stamped too.
   const [session, setSession] = useState(() => stampSession(readSession()));
@@ -137,21 +163,252 @@ export function AuthProvider({ children }) {
   // Bumped when a real school's `schoolLocator` pointer arrives, so the memoised
   // `schoolRef` below re-resolves to the full hierarchical quadruple.
   const [locationVersion, setLocationVersion] = useState(0);
-  // প্ল্যাটফর্ম মালিক কি না — RTDB-র platformAdmins/{uid} ফ্ল্যাগ (শুধু
-  // Firebase Console থেকে বসানো যায়)। কেন্দ্রীয় SMS সেটআপের মতো
-  // প্ল্যাটফর্ম-স্তরের কাজ এই ফ্ল্যাগ দিয়েই খোলে; স্কুলের প্রতিষ্ঠাতা
-  // হলেই হয় না (প্রতিটা স্কুলেরই প্রতিষ্ঠাতা থাকে)।
-  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
+  // ওয়েবসাইট-স্তরের ভূমিকা — RTDB-র দুটি ফ্ল্যাগ নোড:
+  //   platformAdmins/{uid}   = true → সুপার অ্যাডমিন (ওয়েবসাইটের মালিক-স্তর)
+  //   platformCoAdmins/{uid} = true → সুপার কো-অ্যাডমিন (সহ-মালিক)
+  // users role 'super_admin' হলেও সুপার অ্যাডমিন। স্কুলের প্রতিষ্ঠাতা
+  // হলেই হয় না (প্রতিটা স্কুলেরই প্রতিষ্ঠাতা থাকে)। দুটো ফ্ল্যাগই থাকলে
+  // সুপার অ্যাডমিনই প্রাধান্য পায়।
+  const [platformAdminFlag, setPlatformAdminFlag] = useState(false);
+  const [platformCoAdminFlag, setPlatformCoAdminFlag] = useState(false);
+  const isSuperAdmin = Boolean(platformAdminFlag || user?.role === ROLES.SUPER_ADMIN);
+  const isSuperCoAdmin = Boolean(platformCoAdminFlag && !isSuperAdmin);
+  // পুরনো উপনাম: সুপার অ্যাডমিন অথবা সুপার কো-অ্যাডমিন — প্যানেল ও
+  // বিদ্যালয়ে ঢোকার মতো যৌথ কাজে এইটাই গেট।
+  const isPlatformAdmin = Boolean(isSuperAdmin || isSuperCoAdmin);
+  // ফাউন্ডার ব্যাজের uid তালিকা — শুধু ফাউন্ডারের নামের পাশেই "ফাউন্ডার"
+  // ব্যাজ বসে (platformOwnerBadges নোড; লগইন করা সবাই পড়তে পারে)।
+  const [platformOwnerUids, setPlatformOwnerUids] = useState([]);
+  // নামের পাশের সবুজ রোল-লেবেল {uid: 'super_admin'|'super_co_admin'}
+  // (platformRoleLabels নোড; লগইন করা সবাই পড়তে পারে)। ফাউন্ডারেরও
+  // 'super_admin' লেবেল থাকে — ব্যাজের পাশাপাশি।
+  const [platformRoleLabels, setPlatformRoleLabels] = useState({});
+  // ফ্ল্যাগ/লেবেল/ব্যাজের আসল (সার্ভার) মান এসেছে কি না — self-heal
+  // এর আগেই চললে cache/fallback দেখে ভুল লেবেল লিখতে পারত।
+  const [platformFlagsLoaded, setPlatformFlagsLoaded] = useState(false);
+  const [platformLabelsLoaded, setPlatformLabelsLoaded] = useState(false);
+  const [platformBadgesLoaded, setPlatformBadgesLoaded] = useState(false);
+  const roleLabelHealRef = useRef(new Set());
+  // সুপার অ্যাডমিন/কো-অ্যাডমিন হিসেবে ঢোকা বিদ্যালয় (অ্যাডমিন প্যানেল
+  // থেকে) — নিজের আসল সদস্যপদ/সেশন অপরিবর্তিত থাকে; এটা শুধু
+  // দেখা/কাজের প্রসঙ্গ বদলায়।
+  const [ownerSchool, setOwnerSchool] = useState(() => readOwnerSchool());
+  // ওয়েবসাইট-ভূমিকা যাচাই শেষ হয়েছে কি না (ঢোকা অবস্থা ফেরানোর আগে লাগে)।
+  const [platformAdminChecked, setPlatformAdminChecked] = useState(false);
 
+  // নিজের ফ্ল্যাগ-পাতা, ফাউন্ডার ব্যাজ ও সবুজ লেবেল লাইভ সাবস্ক্রাইব:
+  // সুপার অ্যাডমিন কাউকে নিয়োগ/অপসারণ করলে ওই অ্যাকাউন্টে প্যানেলের
+  // অধিকার ও নামের লেবেল সঙ্গে সঙ্গে বদলায় (আবার লগইন লাগে না)।
   useEffect(() => {
     const uid = user?.uid;
-    if (!uid) { setIsPlatformAdmin(false); return undefined; }
-    let active = true;
-    safeRead(dbPaths.platformAdmin(uid), null)
-      .then((value) => { if (active) setIsPlatformAdmin(value === true); })
-      .catch(() => { if (active) setIsPlatformAdmin(false); });
-    return () => { active = false; };
+    if (!uid) {
+      setPlatformAdminFlag(false);
+      setPlatformCoAdminFlag(false);
+      setPlatformAdminChecked(false);
+      setPlatformOwnerUids([]);
+      setPlatformRoleLabels({});
+      setPlatformFlagsLoaded(false);
+      setPlatformLabelsLoaded(false);
+      setPlatformBadgesLoaded(false);
+      roleLabelHealRef.current = new Set();
+      return undefined;
+    }
+    // safeSubscribe প্রথমে cache/fallback দেয়; onStatus 'synced'
+    // (বা 'offline' — cache-ই তখন ভরসা) এলেই মানটা আসল ধরা হয়।
+    const loaded = (setter) => (status) => {
+      if (status === 'synced' || status === 'offline' || status?.synced) setter(true);
+    };
+    let adminLoaded = false;
+    let coLoaded = false;
+    const markFlagsLoaded = () => {
+      if (adminLoaded && coLoaded) {
+        setPlatformFlagsLoaded(true);
+        setPlatformAdminChecked(true);
+      }
+    };
+    const offs = [
+      safeSubscribe(dbPaths.platformAdmin(uid), (value) => {
+        setPlatformAdminFlag(value === true);
+      }, null, loaded(() => { adminLoaded = true; markFlagsLoaded(); })),
+      safeSubscribe(dbPaths.platformCoAdmin(uid), (value) => {
+        setPlatformCoAdminFlag(value === true);
+      }, null, loaded(() => { coLoaded = true; markFlagsLoaded(); })),
+      safeSubscribe(dbPaths.platformOwnerBadges(), (value) => {
+        const uids = value && typeof value === 'object'
+          ? Object.entries(value).filter(([, flag]) => flag === true).map(([badgeUid]) => badgeUid)
+          : [];
+        setPlatformOwnerUids(uids);
+      }, null, loaded(setPlatformBadgesLoaded)),
+      safeSubscribe(dbPaths.platformRoleLabels(), (value) => {
+        const labels = {};
+        if (value && typeof value === 'object') {
+          Object.entries(value).forEach(([labelUid, label]) => {
+            if (label === 'super_admin' || label === 'super_co_admin') labels[labelUid] = label;
+          });
+        }
+        setPlatformRoleLabels(labels);
+      }, null, loaded(setPlatformLabelsLoaded)),
+    ];
+    return () => offs.forEach((off) => off?.());
   }, [user?.uid]);
+
+  // নিজের সবুজ লেবেল নিজে ঠিক করা (self-heal): ফ্ল্যাগ+লেবেল+ব্যাজ
+  // লোড হওয়ার পর কাঙ্ক্ষিত লেবেল (সুপার/ফাউন্ডার → 'super_admin',
+  // কো-অ্যাডমিন → 'super_co_admin', নইলে নেই) বর্তমানের সঙ্গে না
+  // মিললে নিজের পাতাটা লেখা/মোছা হয়। Rules ঠিক এই সীমাটুকুই দেয়:
+  // কো-অ্যাডমিন নিজের কো-লেবেল বসাতে পারেন, ফ্ল্যাগহীন নিজের পুরনো
+  // লেবেল মুছতে পারেন, সুপার অ্যাডমিন সব পারেন। একই অবস্থায় একবারই
+  // চেষ্টা (অনুমতি না মিললে লুপ হবে না)।
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid || !platformFlagsLoaded || !platformLabelsLoaded || !platformBadgesLoaded) {
+      return undefined;
+    }
+    const isFounder = platformOwnerUids.includes(uid);
+    const desired = (isSuperAdmin || isFounder)
+      ? 'super_admin'
+      : (platformCoAdminFlag ? 'super_co_admin' : null);
+    const current = platformRoleLabels[uid] ?? null;
+    if (desired === current) return undefined;
+    const attemptKey = `${uid}:${desired ?? 'none'}:${current ?? 'none'}`;
+    if (roleLabelHealRef.current.has(attemptKey)) return undefined;
+    roleLabelHealRef.current.add(attemptKey);
+    if (desired) safeWrite(dbPaths.platformRoleLabel(uid), desired).catch(() => {});
+    else safeRemove(dbPaths.platformRoleLabel(uid)).catch(() => {});
+    return undefined;
+  }, [user?.uid, platformFlagsLoaded, platformLabelsLoaded, platformBadgesLoaded,
+    isSuperAdmin, platformCoAdminFlag, platformOwnerUids, platformRoleLabels]);
+
+  // সুপার অ্যাডমিন/সুপার কো-অ্যাডমিন নিজে ঢুকলে নিজের খোঁজার সূচক নিজে
+  // থেকেই ঠিক করে নেন (best-effort — ব্যর্থ হলেও অ্যাপ আটকায় না)।
+  // ফাউন্ডার ব্যাজের self-heal শুধু সুপার অ্যাডমিনের জন্য, এবং শুধু তখনই
+  // যখন platformOwnerBadges নোড একদম খালি — অর্থাৎ প্রথম সুপার অ্যাডমিনই
+  // ফাউন্ডার ব্যাজ দাবি করেন; পরে নিয়োগপ্রাপ্ত সুপার অ্যাডমিন কখনো নিজে
+  // থেকে ব্যাজ তৈরি করতে পারবেন না।
+  useEffect(() => {
+    if (!isPlatformAdmin || !user?.uid) return undefined;
+    const uid = user.uid;
+    if (isSuperAdmin) {
+      safeRead('platformOwnerBadges', null)
+        .then((value) => {
+          const hasBadge = value && typeof value === 'object'
+            && Object.values(value).some((flag) => flag === true);
+          if (hasBadge) return;
+          safeWrite(`platformOwnerBadges/${uid}`, true).catch(() => {});
+          setPlatformOwnerUids((current) => (current.includes(uid) ? current : [...current, uid]));
+        })
+        .catch(() => {});
+    }
+    const schools = user.schoolId
+      ? {
+        [user.schoolId]: {
+          name: user.schoolName || user.school?.name || '',
+          status: user.status || '',
+          isAdmin: isFullAdminMember(user),
+          isFounder: Boolean(user.isFounder),
+        },
+      }
+      : {};
+    safeWrite(`adminSearch/users/${uid}`, {
+      uid,
+      name: user.name || '',
+      email: user.email || '',
+      phone: user.phone || '',
+      phoneDigits: phoneDigitsOf(user.phone),
+      role: user.role || '',
+      schools,
+      updatedAt: new Date().toISOString(),
+    }).catch(() => {});
+    return undefined;
+    // শুধু সুপার অ্যাডমিন/কো-অ্যাডমিন হিসেবে চেনা গেলেই একবার;
+    // নাম/ফোন বদলালে আবার চলবে।
+  }, [isPlatformAdmin, isSuperAdmin, user?.uid, user?.name, user?.email, user?.phone, user?.schoolId]);
+
+  const canAccessPanel = isPlatformAdmin;
+
+  // সংরক্ষিত ঢোকা-অবস্থা শুধু তখনই ফিরবে, যখন তিনি এখনো সুপার
+  // অ্যাডমিন বা সুপার কো-অ্যাডমিন।
+  useEffect(() => {
+    if (!platformAdminChecked || !user?.uid) return;
+    if (!canAccessPanel && ownerSchool) {
+      setOwnerSchool(null);
+      writeOwnerSchool(null);
+    }
+  }, [platformAdminChecked, canAccessPanel, ownerSchool, user?.uid]);
+
+  const isOwnerViewing = Boolean(ownerSchool && canAccessPanel);
+
+  const enterSchool = useCallback((school) => {
+    if (!canAccessPanel || !school) return { ok: false };
+    const schoolId = String(school.schoolId || school.id || '').trim();
+    if (!schoolId) return { ok: false };
+    const entered = {
+      schoolId,
+      id: schoolId,
+      name: school.name || school.schoolName || '',
+      schoolName: school.schoolName || school.name || '',
+      divisionId: school.divisionId || '',
+      districtId: school.districtId || '',
+      upazilaId: school.upazilaId || '',
+      divisionName: school.divisionName || '',
+      districtName: school.districtName || '',
+      upazilaName: school.upazilaName || '',
+      emisCode: school.emisCode || '',
+    };
+    setOwnerSchool(entered);
+    writeOwnerSchool(entered);
+    if (entered.divisionId && entered.districtId && entered.upazilaId) {
+      rememberSchoolLocation({
+        divisionId: entered.divisionId,
+        districtId: entered.districtId,
+        upazilaId: entered.upazilaId,
+        schoolId,
+      });
+    }
+    return { ok: true, school: entered };
+  }, [canAccessPanel]);
+
+  const exitOwnerSchool = useCallback(() => {
+    setOwnerSchool(null);
+    writeOwnerSchool(null);
+  }, []);
+
+  /**
+   * কার্যকর ব্যবহারকারী: সুপার অ্যাডমিন/সুপার কো-অ্যাডমিন অন্য
+   * বিদ্যালয়ে ঢুকলে ওই বিদ্যালয়ের প্রসঙ্গে পূর্ণ অ্যাডমিন হিসেবে কাজ
+   * করেন — কিন্তু নিজের আসল সেশন ও সদস্যপদ একদম অপরিবর্তিত থাকে
+   * (homeUser-এ পাওয়া যায়)।
+   */
+  const effectiveUser = useMemo(() => {
+    if (!user || !isOwnerViewing) return user;
+    const entered = {
+      ...user,
+      schoolId: ownerSchool.schoolId,
+      schoolName: ownerSchool.schoolName || ownerSchool.name || user.schoolName || '',
+      divisionId: ownerSchool.divisionId || '',
+      districtId: ownerSchool.districtId || '',
+      upazilaId: ownerSchool.upazilaId || '',
+      school: {
+        ...(user.school && typeof user.school === 'object' ? user.school : {}),
+        id: ownerSchool.schoolId,
+        schoolId: ownerSchool.schoolId,
+        name: ownerSchool.name || ownerSchool.schoolName || '',
+        divisionId: ownerSchool.divisionId || '',
+        districtId: ownerSchool.districtId || '',
+        upazilaId: ownerSchool.upazilaId || '',
+      },
+      status: MEMBER_STATUS.APPROVED,
+      isFounder: false,
+      isAdmin: true,
+      canApprove: true,
+      isOwnerViewing: true,
+      homeSchoolId: user.schoolId || null,
+      homeSchoolName: user.schoolName || '',
+    };
+    // পুরনো স্কুল-স্তরের adminLevel আর নেই — উত্তরাধিকারসূত্রে এলেও ফেলে দিন।
+    delete entered.adminLevel;
+    return entered;
+  }, [user, isOwnerViewing, ownerSchool]);
 
   /**
    * Requirement: every signed-in user — including Demo / Bypass Login — always has a
@@ -159,6 +416,7 @@ export function AuthProvider({ children }) {
    * static ids; a real school is completed from `schoolLocator/{schoolId}`.
    */
   useEffect(() => {
+    if (isOwnerViewing) return undefined;
     if (!user?.schoolId || user.role === ROLES.SUPER_ADMIN) return undefined;
     if (user.divisionId && user.districtId && user.upazilaId) return undefined;
     let active = true;
@@ -172,7 +430,7 @@ export function AuthProvider({ children }) {
       })
       .catch(() => {});
     return () => { active = false; };
-  }, [user?.schoolId, user?.role, user?.divisionId, user?.districtId, user?.upazilaId]);
+  }, [user?.schoolId, user?.role, user?.divisionId, user?.districtId, user?.upazilaId, isOwnerViewing]);
 
   useEffect(() => { if (session) persistSession(session); }, [session]);
 
@@ -182,6 +440,9 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    // সুপার অ্যাডমিন/কো-অ্যাডমিন অন্য বিদ্যালয়ে ঢুকে থাকলে এই সাবস্ক্রিপশন নিজের আসল (home)
+    // বিদ্যালয়েই আটকে থাকে — ঢোকা বিদ্যালয়ের রেকর্ড কার্যকর ব্যবহারকারীর
+    // ওপর কখনো মিশবে না (effectiveUser আলাদাভাবে তৈরি হয়)।
     if (user?.role !== ROLES.SCHOOL_ADMIN || !user.schoolId || !user.uid || user.isBypass) return undefined;
     const cached = readCache(STORAGE_KEYS.MEMBERSHIP, null);
     if (cached?.schoolId === user.schoolId && cached?.uid === user.uid) {
@@ -201,6 +462,7 @@ export function AuthProvider({ children }) {
       writeCache(STORAGE_KEYS.MEMBERSHIP, { schoolId: user.schoolId, uid: user.uid, member });
       setSession((current) => {
         if (current?.user?.uid !== user.uid) return current;
+        if (current.user.schoolId !== user.schoolId) return current;
         const nextUser = {
           ...current.user,
           ...member,
@@ -510,6 +772,8 @@ export function AuthProvider({ children }) {
   const verifySchool = useCallback((payload) => verifyEmisCredentials(payload), []);
 
   const signOut = useCallback(() => {
+    writeOwnerSchool(null);
+    setOwnerSchool(null);
     clearSession();
     setSession(null);
     setStatus('idle');
@@ -554,29 +818,38 @@ export function AuthProvider({ children }) {
   }, [user, signOut]);
 
   const value = useMemo(() => {
-    const currentUser = session?.user ?? null;
+    const homeUser = session?.user ?? null;
+    const currentUser = effectiveUser ?? homeUser;
     const role = currentUser?.role ?? null;
     const isApprovedTeacher = role === ROLES.SCHOOL_ADMIN && currentUser?.status === MEMBER_STATUS.APPROVED;
     // Re-derive (rather than trusting the stored copy) so a late-arriving
     // `schoolLocator` cache or membership refresh is always reflected.
     const schoolRef = currentUser ? buildSchoolRef(currentUser) : null;
     return {
-      session, user: currentUser, role, isAuthenticated: Boolean(currentUser), status, error,
+      session, user: currentUser, homeUser, role, isAuthenticated: Boolean(currentUser), status, error,
       schoolRef, activeYear: DEFAULT_ACTIVE_YEAR,
-      isSuperAdmin: role === ROLES.SUPER_ADMIN, isSchoolAdmin: role === ROLES.SCHOOL_ADMIN,
-      isPlatformAdmin,
+      // ওয়েবসাইট-স্তর: সুপার অ্যাডমিন (platformAdmins ফ্ল্যাগ বা
+      // super_admin role), সুপার কো-অ্যাডমিন (platformCoAdmins ফ্ল্যাগ;
+      // সুপার অ্যাডমিন থাকলে সেটাই জেতে), আর isPlatformAdmin পুরনো
+      // উপনাম (সুপার অথবা কো-অ্যাডমিন)। ফাউন্ডার ব্যাজ শুধু
+      // platformOwnerBadges-এ থাকা uid-এরই।
+      isSuperAdmin, isSuperCoAdmin, isSchoolAdmin: role === ROLES.SCHOOL_ADMIN,
+      isPlatformAdmin, platformOwnerUids, platformRoleLabels,
+      isFounderBadge: Boolean(currentUser?.uid && platformOwnerUids.includes(currentUser.uid)),
+      ownerSchool: isOwnerViewing ? ownerSchool : null,
+      isOwnerViewing, enterSchool, exitOwnerSchool,
       isStudent: role === ROLES.STUDENT, isApprovedTeacher,
-      canApproveTeachers: Boolean(role === ROLES.SCHOOL_ADMIN && currentUser?.status === MEMBER_STATUS.APPROVED && (currentUser?.isFounder || currentUser?.canApprove || currentUser?.isAdmin)),
-      // অ্যাডমিন প্যানেল (সিস্টেম কন্ট্রোলার) — শুধু প্ল্যাটফর্ম মালিক
-      // (platformAdmins ফ্ল্যাগ) ও সুপার অ্যাডমিন। প্রতিষ্ঠাতা অ্যাডমিন নয়:
-      // প্রতিটি স্কুলেই একজন প্রতিষ্ঠাতা থাকে, তিনি পুরো প্ল্যাটফর্মের মালিক নন।
-      canAccessAdminPanel: Boolean(role === ROLES.SUPER_ADMIN || isPlatformAdmin),
-      canManageStudents: role === ROLES.SUPER_ADMIN || isApprovedTeacher,
-      canEditMarks: role === ROLES.SUPER_ADMIN || isApprovedTeacher,
-      canPrintDocuments: role === ROLES.SUPER_ADMIN || isApprovedTeacher,
+      canApproveTeachers: Boolean(isOwnerViewing || (role === ROLES.SCHOOL_ADMIN && currentUser?.status === MEMBER_STATUS.APPROVED && (currentUser?.isFounder || currentUser?.canApprove || currentUser?.isAdmin))),
+      // অ্যাডমিন প্যানেল (সিস্টেম কন্ট্রোলার) — শুধু সুপার অ্যাডমিন ও
+      // সুপার কো-অ্যাডমিন। স্কুলের প্রতিষ্ঠাতা অ্যাডমিন নয়: প্রতিটি
+      // স্কুলেই একজন প্রতিষ্ঠাতা থাকে, তিনি ওয়েবসাইটের মালিক নন।
+      canAccessAdminPanel: isPlatformAdmin,
+      canManageStudents: role === ROLES.SUPER_ADMIN || isApprovedTeacher || isOwnerViewing,
+      canEditMarks: role === ROLES.SUPER_ADMIN || isApprovedTeacher || isOwnerViewing,
+      canPrintDocuments: role === ROLES.SUPER_ADMIN || isApprovedTeacher || isOwnerViewing,
       signInWithRole, signInTeacher, registerTeacher, applyToSchool, refreshMembership, signOut, verifySchool, landingRouteFor, deleteOwnAccount,
     };
-  }, [session, status, error, locationVersion, isPlatformAdmin, signInWithRole, signInTeacher, registerTeacher, refreshMembership, signOut, verifySchool, deleteOwnAccount]);
+  }, [session, effectiveUser, status, error, locationVersion, isSuperAdmin, isSuperCoAdmin, isPlatformAdmin, platformOwnerUids, platformRoleLabels, ownerSchool, isOwnerViewing, enterSchool, exitOwnerSchool, signInWithRole, signInTeacher, registerTeacher, applyToSchool, refreshMembership, signOut, verifySchool, deleteOwnAccount]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

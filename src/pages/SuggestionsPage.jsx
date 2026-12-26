@@ -24,7 +24,7 @@ import {
  *   গ্লোবাল সাজেশন সবসময়, আর `?school={schoolId}` দিলে ওই বিদ্যালয়ের নিজের
  *   সাজেশনও নিচে দেখায়। লগইন করা অ্যাডমিন এখান থেকে "এডিট করুন" লিংকে যায়।
  * - ম্যানেজ (`/suggestions/manage`, `manage`): সাইডবার থেকে আসে — গ্লোবাল
- *   (সুপার অ্যাডমিন / ফাউন্ডার) বা নিজ বিদ্যালয়ের (অনুমোদিত শিক্ষক) সাজেশন
+ *   (সুপার অ্যাডমিন / সুপার কো-অ্যাডমিন) বা নিজ বিদ্যালয়ের (অনুমোদিত শিক্ষক) সাজেশন
  *   যোগ / এডিট / ডিলিট করা যায়।
  *
  * সাজেশন শুধু টেক্সট বলে একেকটা রেকর্ড মাত্র কয়েক KB — মোবাইলে সাথে সাথে
@@ -43,7 +43,7 @@ function formatSuggestionDate(iso) {
 }
 
 export default function SuggestionsPage({ manage = false }) {
-  const { user, isSuperAdmin, isPlatformAdmin, canManageStudents } = useAuth() || {};
+  const { user, isSuperAdmin, isSuperCoAdmin, isPlatformAdmin, canManageStudents } = useAuth() || {};
   const toast = useToast();
   const [searchParams] = useSearchParams();
 
@@ -52,9 +52,10 @@ export default function SuggestionsPage({ manage = false }) {
   const manageSchoolId = manage ? String(user?.schoolId || '').trim() : '';
   const schoolId = manage ? manageSchoolId : publicSchoolId;
 
-  // গ্লোবাল সাজেশন শুধু প্ল্যাটফর্ম মালিকের (security rules-ও তাই বলে);
-  // প্রতিটি স্কুলের প্রতিষ্ঠাতা গ্লোবাল তালিকা বদলাতে পারবেন না।
-  const canManageGlobal = Boolean(isSuperAdmin || isPlatformAdmin);
+  // গ্লোবাল সাজেশন শুধু সুপার অ্যাডমিন ও সুপার কো-অ্যাডমিনের
+  // (isPlatformAdmin = দুজনেরই alias; security rules-ও তাই বলে);
+  // প্রতিটি স্কুলের প্রতিষ্ঠাতা/স্কুল অ্যাডমিন গ্লোবাল তালিকা বদলাতে পারবেন না।
+  const canManageGlobal = Boolean(isSuperAdmin || isSuperCoAdmin || isPlatformAdmin);
   const canManageSchool = Boolean(manage && canManageStudents && manageSchoolId);
 
   const [subject, setSubject] = useState(SUGGESTION_SUBJECT_IDS[0]);

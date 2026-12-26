@@ -1,0 +1,13 @@
+{
+  "name": "primary-result-functions",
+  "description": "Cloud Functions for primary-result.web.app — result SMS sending (multi-provider fallback).",
+  "private": true,
+  "engines": {
+    "node": "20"
+  },
+  "main": "index.js",
+  "dependencies": {
+    "firebase-admin": "^12.6.0",
+    "firebase-functions": "^5.1.0"
+  }
+}

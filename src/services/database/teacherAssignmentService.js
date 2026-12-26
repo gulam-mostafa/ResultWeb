@@ -1,4 +1,5 @@
 import { MEMBER_STATUS, ROLES } from '../../utils/constants.js';
+import { isFullAdminMember } from '../../utils/adminTier.js';
 
 /**
  * শিক্ষকের শ্রেণি-শাখা-বিষয় দায়িত্ব (assignment)।
@@ -14,8 +15,10 @@ import { MEMBER_STATUS, ROLES } from '../../utils/constants.js';
  * বদলে নেওয়া হয় — আগের সেভ করা দায়িত্ব হারায় না।
  *
  * নিয়ম:
- * - সুপার অ্যাডমিন, প্রতিষ্ঠাতা অ্যাডমিন ও কো-অ্যাডমিন সব বিষয়ে লিখতে পারে
- *   (প্রধান শিক্ষকের এটা দরকার হয়)।
+ * - ওয়েবসাইটের সুপার অ্যাডমিন / সুপার কো-অ্যাডমিন (মালিক হিসেবে অন্য
+ *   বিদ্যালয়ে ঢুকলেও) এবং বিদ্যালয়ের অ্যাডমিন (প্রতিষ্ঠাতাসহ) সব
+ *   শ্রেণি/শাখা/বিষয়ে লিখতে পারে (প্রধান শিক্ষকের এটা দরকার হয়)।
+ *   বিদ্যালয়ের ভেতরে আলাদা কো-অ্যাডমিন স্তর নেই।
  * - সাধারণ অনুমোদিত শিক্ষক শুধু নিজের দায়িত্বের (class, section, subject)-এই
  *   রেজাল্ট লিখতে পারে; বাকি বিষয়/শাখার ঘর তার কাছে লক থাকে।
  * - দায়িত্ব শিক্ষক নিজে সেভ করে রাখে; যেকোনো সময় বাড়ানো-কমানো যায়।
@@ -80,18 +83,29 @@ export function hasAssignment(assignments, classId, sectionId, subjectId) {
   return assignedSubjects(assignments, classId, sectionId).includes(String(subjectId));
 }
 
+/** ওয়েবসাইট-পর্যায়ের ভূমিকা: সুপার অ্যাডমিন / সুপার কো-অ্যাডমিন (মালিক-দর্শনসহ)। */
+const isPlatformLevelUser = (user) => user?.role === ROLES.SUPER_ADMIN
+  || user?.isSuperAdmin === true
+  || user?.isSuperCoAdmin === true
+  || user?.isPlatformAdmin === true
+  || user?.isOwnerViewing === true;
+
 /** এই শিক্ষকের এই শ্রেণির এই বিষয়ে রেজাল্ট লেখার অধিকার আছে কি না। */
 export function canTeacherEditSubject(user, classId, subjectId, sectionId = null) {
   if (!user || !classId || !subjectId) return false;
-  if (user?.role === ROLES.SUPER_ADMIN || user?.isSuperAdmin) return true;
+  if (isPlatformLevelUser(user)) return true;
   if (user?.isFounder || user?.isAdmin) return true;
   if (user?.status && user.status !== MEMBER_STATUS.APPROVED) return false;
+  // বিদ্যালয়ের অ্যাডমিন (canApprove-সহ) — সব শ্রেণি/শাখা/বিষয়ে লিখতে পারেন।
+  if (isFullAdminMember(user)) return true;
   return assignedSubjects(user?.assignments, classId, sectionId).includes(String(subjectId));
 }
 
 /** শিক্ষকের দায়িত্ব আছে এমন শ্রেণিগুলো (অ্যাডমিন হলে সব শ্রেণি ফাঁকা নয় — [] নয়, null)। */
 export function assignedClassIds(user) {
   if (!user) return [];
-  if (user?.role === ROLES.SUPER_ADMIN || user?.isSuperAdmin || user?.isFounder || user?.isAdmin) return null;
+  if (isPlatformLevelUser(user) || user?.isFounder || user?.isAdmin) return null;
+  if (user?.status && user.status !== MEMBER_STATUS.APPROVED) return [];
+  if (isFullAdminMember(user)) return null;
   return Object.keys(normalizeAssignments(user?.assignments));
 }

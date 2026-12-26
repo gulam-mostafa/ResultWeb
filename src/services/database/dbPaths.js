@@ -291,11 +291,26 @@ export const dbPaths = Object.freeze({
   /** `smsCentral/balance` — কেন্দ্রীয় ব্যালেন্সের পাতা (পাঠানোর পর শুধু এটাই কাটা হয়)। */
   smsCentralBalance: () => 'smsCentral/balance',
   /**
-   * `platformAdmins/{uid}` — প্ল্যাটফর্ম মালিকের তালিকা (মান true)। শুধু
-   * Firebase Console থেকে বসানো যায়; অ্যাপ থেকে লেখা যায় না (rules-এ বন্ধ)।
-   * কেন্দ্রীয় SMS সেটআপের অধিকার এই ফ্ল্যাগ দিয়েই যাচাই হয়।
+   * `platformAdmins/{uid}` — সুপার অ্যাডমিনের তালিকা (মান true)। প্রথম
+   * ফ্ল্যাগ Firebase Console থেকে বসাতে হয়; তারপর সুপার অ্যাডমিন অ্যাপ
+   * (অ্যাডমিন প্যানেল) থেকেই সুপার অ্যাডমিন / সুপার কো-অ্যাডমিন নিয়োগ ও
+   * বাতিল করতে পারেন (rules-এ লেখা শুধু সুপার অ্যাডমিনের)। কেন্দ্রীয় SMS
+   * সেটআপ/টপ-আপের অধিকার এই ফ্ল্যাগ (বা users role 'super_admin') দিয়েই
+   * যাচাই হয়।
    */
   platformAdmin: (uid) => `platformAdmins/${segment(uid)}`,
+  /** `platformAdmins` — সব সুপার অ্যাডমিনের তালিকা (প্যানেলে দেখানোর জন্য)। */
+  platformAdmins: () => 'platformAdmins',
+  /**
+   * `platformCoAdmins/{uid}` — সুপার কো-অ্যাডমিনের তালিকা (মান true)।
+   * ওয়েবসাইট-স্তরের সহ-মালিক: প্যানেল, যেকোনো বিদ্যালয়ে প্রবেশ ও স্কুল
+   * অ্যাডমিনের সব কাজ পারেন; কিন্তু সুপার অ্যাডমিন/সুপার কো-অ্যাডমিন
+   * নিয়োগ, কেন্দ্রীয় SMS সেটআপ/টপ-আপ ও ফাউন্ডার বাতিল পারেন না।
+   * নিয়োগ/বাতিল শুধু সুপার অ্যাডমিনের (rules-এ বাঁধা)।
+   */
+  platformCoAdmin: (uid) => `platformCoAdmins/${segment(uid)}`,
+  /** `platformCoAdmins` — সব সুপার কো-অ্যাডমিনের তালিকা (প্যানেলে দেখানোর জন্য)। */
+  platformCoAdmins: () => 'platformCoAdmins',
   /** `smsUsage/{schoolId}` — এক বিদ্যালয়ের মাসভিত্তিক SMS ব্যবহার। */
   smsUsage: (schoolId) => `smsUsage/${segment(schoolId)}`,
   smsUsageMonth: (schoolId, month) => `smsUsage/${segment(schoolId)}/${segment(month)}`,
@@ -483,6 +498,40 @@ export const dbPaths = Object.freeze({
   /** Index of every school a teacher belongs to (fast multi-school sign-in). */
   userSchools: (uid) => `${getUserPath(uid)}/schools`,
   userSchool: (uid, schoolId) => `${getUserPath(uid)}/schools/${segment(schoolId)}`,
+
+  /* ---------------- অ্যাডমিন প্যানেল (সুপার অ্যাডমিন / সুপার কো-অ্যাডমিনের denormalized নোড) ----------------
+   * এগুলো মূল ডেটার অনুলিপি-সারসংক্ষেপ — মূল সত্য থাকে বিদ্যালয়ের নিজের
+   * গাছে; প্যানেল দ্রুত তালিকা/খোঁজার জন্য এখান থেকে পড়ে। প্যানেলের
+   * পড়া সুপার অ্যাডমিন ও সুপার কো-অ্যাডমিনের (rules-এ বাঁধা),
+   * dashboardNotices সব সাইন-ইন করা ব্যবহারকারী পড়তে পারে। */
+  /** `adminSchools` — সব বিদ্যালয়ের সারসংক্ষেপ {schoolId: summary}। */
+  adminSchools: () => 'adminSchools',
+  adminSchool: (schoolId) => `adminSchools/${segment(schoolId)}`,
+  /** `adminSearch/users` — ব্যবহারকারী খোঁজার সূচি {uid: entry}। */
+  adminSearchUsers: () => 'adminSearch/users',
+  adminSearchUser: (uid) => `adminSearch/users/${segment(uid)}`,
+  /** `smsCentralUsage/{yyyy-MM}` — কেন্দ্রীয় SMS-এর মাসভিত্তিক বিদ্যালয়ওয়ারি ব্যবহার। */
+  smsCentralUsageMonth: (month) => `smsCentralUsage/${segment(month)}`,
+  smsCentralUsageSchool: (month, schoolId) => `smsCentralUsage/${segment(month)}/${segment(schoolId)}`,
+  /** `dashboardNotices` — সুপার অ্যাডমিন / সুপার কো-অ্যাডমিনের বার্তা, সব বিদ্যালয়ের ড্যাশবোর্ডে দেখায়। */
+  dashboardNotices: () => 'dashboardNotices',
+  dashboardNotice: (noticeId) => `dashboardNotices/${segment(noticeId)}`,
+  /**
+   * `platformOwnerBadges/{uid}` — 'ফাউন্ডার' ব্যাজের প্রকাশ্য চিহ্ন, শুধু
+   * মূল ফাউন্ডারের (গুলামের) নামের পাশে; নিয়োগপ্রাপ্ত সুপার অ্যাডমিন /
+   * সুপার কো-অ্যাডমিনের কোনো ব্যাজ নেই। লেখা শুধু সুপার অ্যাডমিনের।
+   */
+  platformOwnerBadges: () => 'platformOwnerBadges',
+  platformOwnerBadge: (uid) => `platformOwnerBadges/${segment(uid)}`,
+  /**
+   * `platformRoleLabels` — নামের পাশের সবুজ ওয়েবসাইট-রোল লেবেল
+   * {uid: 'super_admin' | 'super_co_admin'}। লগইন করা সবাই পড়তে
+   * পারে (নামের পাশে দেখানোর জন্য); লেখা সুপার অ্যাডমিনের, আর
+   * নিজের লেবেল নিজে ঠিক করা (self-heal) rules-এ সীমাবদ্ধভাবে আছে।
+   * ফাউন্ডারেরও 'super_admin' লেবেল থাকে — ফাউন্ডার ব্যাজের পাশাপাশি।
+   */
+  platformRoleLabels: () => 'platformRoleLabels',
+  platformRoleLabel: (uid) => `platformRoleLabels/${segment(uid)}`,
 });
 
 export default dbPaths;

@@ -7,6 +7,7 @@ import {
 import { useSchoolData } from '../context/SchoolDataContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { CLASS_LEVELS, CLASS_LABEL_MAP, getClassName } from '../utils/constants.js';
+import { canRunPromotion } from '../utils/adminTier.js';
 import { toBanglaNumber } from '../utils/banglaNumberFormatter.js';
 import {
   RESULT_TABS,
@@ -88,7 +89,8 @@ export default function ResultsPage() {
     januaryWarning,
     autoPromotionNotice,
   } = useSchoolData();
-  const { user, canManageStudents, canEditMarks, canPrintDocuments } = useAuth();
+  const { user, canManageStudents, canEditMarks, canPrintDocuments, isPlatformAdmin } = useAuth();
+  const promotionAllowed = canRunPromotion(user, isPlatformAdmin);
   const toast = useToast();
 
   const navigate = useNavigate();
@@ -151,11 +153,11 @@ export default function ResultsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
     if (searchParams.get('promote') !== '1') return;
-    setPromoting(true);
+    if (promotionAllowed) setPromoting(true);
     const next = new URLSearchParams(searchParams);
     next.delete('promote');
     setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, promotionAllowed]);
 
   const activeTab = tabById(tabId);
   const isConsolidated = tabId === 'consolidated';
@@ -705,15 +707,15 @@ export default function ResultsPage() {
           </button>
           {canManageStudents && (
             <>
-              <button type="button" className="btn-secondary" onClick={() => setPromoting(true)} disabled={(isReadOnly && !canLatePromote) || !hasPendingClass} title={!hasPendingClass ? 'সব শ্রেণির প্রমোশন সম্পূর্ণ — শুধু আনলক করা যাবে' : (canLatePromote ? 'আগের সালের বাকি শ্রেণির প্রমোশন করা যাবে — শিক্ষার্থীরা সক্রিয় সালে যাবে' : (isReadOnly ? 'এই সালটি লক করা — প্রমোশন করা যাবে না' : undefined))}>
+              <button type="button" className="btn-secondary" onClick={() => setPromoting(true)} disabled={!promotionAllowed || (isReadOnly && !canLatePromote) || !hasPendingClass} title={!hasPendingClass ? 'সব শ্রেণির প্রমোশন সম্পূর্ণ — শুধু আনলক করা যাবে' : (canLatePromote ? 'আগের সালের বাকি শ্রেণির প্রমোশন করা যাবে — শিক্ষার্থীরা সক্রিয় সালে যাবে' : (isReadOnly ? 'এই সালটি লক করা — প্রমোশন করা যাবে না' : undefined))}>
                 <ArrowUpRight size={15} /> বার্ষিক শ্রেণি উত্তরণ
               </button>
               {showLockAll ? (
-                <button type="button" className="btn-secondary" onClick={handleLockAll} disabled={lockingAll} title="এই সালের সব শ্রেণি একসাথে লক হবে — যেটা যেমনি থাকুক না কেন">
+                <button type="button" className="btn-secondary" onClick={handleLockAll} disabled={lockingAll || !promotionAllowed} title="এই সালের সব শ্রেণি একসাথে লক হবে — যেটা যেমনি থাকুক না কেন">
                   <Lock size={15} /> {lockingAll ? 'লক হচ্ছে…' : 'লক'}
                 </button>
               ) : (
-                <button type="button" className="btn-secondary" onClick={() => { setUnlockOnly(true); setPromoting(true); }} disabled={!hasCompletedClass} title={hasCompletedClass ? 'সম্পূর্ণ শ্রেণির প্রমোশন ফিরিয়ে আনলক করুন' : 'আনলক করার মতো সম্পূর্ণ শ্রেণি নেই — আগে কোনো শ্রেণির প্রমোশন সম্পূর্ণ করুন'}>
+                <button type="button" className="btn-secondary" onClick={() => { setUnlockOnly(true); setPromoting(true); }} disabled={!promotionAllowed || !hasCompletedClass} title={hasCompletedClass ? 'সম্পূর্ণ শ্রেণির প্রমোশন ফিরিয়ে আনলক করুন' : 'আনলক করার মতো সম্পূর্ণ শ্রেণি নেই — আগে কোনো শ্রেণির প্রমোশন সম্পূর্ণ করুন'}>
                   <Unlock size={15} /> আনলক করুন
                 </button>
               )}

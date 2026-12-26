@@ -6,6 +6,7 @@ import { BD_LOCATIONS, findGeoNames } from '../data/bdLocations.js';
 import { normalizeSchoolProfile, pickProfileFields } from '../utils/schoolProfile.js';
 import { Card } from '../components/ui/Primitives.jsx';
 import { useToast } from '../components/ui/Toast.jsx';
+import { canManageSchoolSettings } from '../utils/adminTier.js';
 
 const FIELD_DEFS = [
   ['name','বিদ্যালয়ের নাম','text'],['nameEn','বিদ্যালয়ের নাম (ইংরেজি)','text'],
@@ -16,7 +17,8 @@ const FIELD_DEFS = [
 ];
 
 export default function SchoolProfilePage() {
-  const { user, canManageStudents } = useAuth();
+  const { user, canManageStudents, isPlatformAdmin } = useAuth();
+  const canEditProfile = canManageStudents && canManageSchoolSettings(user, isPlatformAdmin);
   const { schoolProfile, saveProfile, isReadOnly } = useSchoolData();
   const toast = useToast();
   const [form, setForm] = useState(() => normalizeSchoolProfile(schoolProfile));
@@ -71,7 +73,7 @@ export default function SchoolProfilePage() {
   };
   const save = async (event) => {
     event.preventDefault();
-    if (!canManageStudents || saving) return;
+    if (!canEditProfile || saving) return;
     setSaving(true); setNotice('');
     const revision = editRevision.current;
     const submitted = { ...form };
@@ -110,7 +112,7 @@ export default function SchoolProfilePage() {
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div><h1 className="text-xl font-extrabold">বিদ্যালয় প্রোফাইল ও তথ্য আপডেট (School Profile)</h1><p className="mt-1 text-sm text-slate-500">এই বিদ্যালয়ের অনুমোদিত যেকোনো শিক্ষক প্রোফাইল সম্পাদনা করতে পারবেন।</p></div>
       {!editMode ? (
-        <button type="button" className="btn-primary inline-flex items-center gap-1" onClick={() => setEditMode(true)} disabled={!canManageStudents || isReadOnly} title={isReadOnly ? 'এই সালটি লক করা — প্রোফাইল এডিট করা যাবে না' : undefined}><Pencil size={16} /> এডিট করুন</button>
+        <button type="button" className="btn-primary inline-flex items-center gap-1" onClick={() => setEditMode(true)} disabled={!canEditProfile || isReadOnly} title={isReadOnly ? 'এই সালটি লক করা — প্রোফাইল এডিট করা যাবে না' : undefined}><Pencil size={16} /> এডিট করুন</button>
       ) : null}
     </header>
     {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200">{notice}</p>}
@@ -132,7 +134,7 @@ export default function SchoolProfilePage() {
         {FIELD_DEFS.map(([key,label,type]) => <label key={key}><span className="label-base">{label}</span><input className="input-base" data-profile-field={key} type={type} value={form[key] || ''} onChange={(event) => setField(key, event.target.value)} /></label>)}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" className="btn-primary" disabled={saving || !canManageStudents || isReadOnly} title={isReadOnly ? 'এই সালটি লক করা — প্রোফাইল এডিট করা যাবে না' : undefined}><Save size={16}/>{saving ? 'সংরক্ষণ হচ্ছে…' : 'প্রোফাইল সংরক্ষণ করুন'}</button>
+        <button type="submit" className="btn-primary" disabled={saving || !canEditProfile || isReadOnly} title={isReadOnly ? 'এই সালটি লক করা — প্রোফাইল এডিট করা যাবে না' : undefined}><Save size={16}/>{saving ? 'সংরক্ষণ হচ্ছে…' : 'প্রোফাইল সংরক্ষণ করুন'}</button>
         <button type="button" className="btn-ghost" onClick={() => { setForm(normalizeSchoolProfile(schoolProfile)); setEditMode(false); }} disabled={saving}>বাতিল</button>
       </div>
     </form></Card>

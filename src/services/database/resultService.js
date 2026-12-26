@@ -1,8 +1,8 @@
 ﻿﻿import { cleanForCloud, safeRead, safeSubscribe, safeUpdate } from './dbFallback.js';
 import { SUBJECT_IDS, TERM_IDS, resolveTermKey } from '../../utils/constants.js';
-import { dbPaths, normalizeSessionYear, resolveSchoolBase } from './dbPaths.js';
+import { dbPaths, normalizeSessionYear, resolveSchoolBase, schoolIdOf } from './dbPaths.js';
 import { resolveMasterId, readStudentMasterIndex, toAppClassId, toDbClassId } from './studentService.js';
-import { ensureSchoolYear } from './centralSchoolStore.js';
+import { ensureSchoolYear, markAdminSchoolStale } from './centralSchoolStore.js';
 import { toEnglishNumber } from '../../utils/banglaNumberFormatter.js';
 
 /**
@@ -24,6 +24,18 @@ import { toEnglishNumber } from '../../utils/banglaNumberFormatter.js';
 const asRecord = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const nowISO = () => new Date().toISOString();
+
+/**
+ * ফলাফল বদলালে অ্যাডমিন প্যানেলের সারসংক্ষেপ (গড় GPA) stale —
+ * প্যানেল খুললেই backfill আবার হিসাব করবে। Best-effort: মূল সেভের
+ * রায় কখনো বদলায় না।
+ */
+const staleAfterSave = async (schoolRef, result) => {
+  if (result?.synced !== false) {
+    await markAdminSchoolStale(schoolIdOf(schoolRef)).catch(() => {});
+  }
+  return result;
+};
 
 /** Numeric mark or `null` — an empty cell is stored as `null`, never skipped silently. */
 const numberOrNull = (value) => {
@@ -642,7 +654,8 @@ export async function saveTermMarksBulk(reference, year, classId, termId, entrie
 
   if (Object.keys(patch).length === 0) return { synced: true };
   await ensureSchoolYear(reference, yearKey);
-  return safeUpdate(rowBasePath(reference, yearKey, classId, term), patch);
+  return staleAfterSave(reference,
+    await safeUpdate(rowBasePath(reference, yearKey, classId, term), patch));
 }
 
 /** Saves a whole term's subject map at once (paste / import). */
@@ -708,7 +721,7 @@ async function writeResultRow(schoolId, year, classId, term, studentMasterId, pa
   // A mark belongs to `sessions/{year}/results/{classId}/{term}`: the year's bucket
   // skeleton (and its class node) is ensured once before the first row of the day.
   if (yearKey) await ensureSchoolYear(schoolId, yearKey);
-  return safeUpdate(base, { [key]: row });
+  return staleAfterSave(schoolId, await safeUpdate(base, { [key]: row }));
 }
 /**
  * Persists the published merit list for a class/term.
@@ -740,7 +753,7 @@ export async function saveRankings(schoolId, termId, classId, rows = [], year = 
     patch[`${key}/updatedAt`] = nowISO();
   });
   if (Object.keys(patch).length === 0) return Promise.resolve({ synced: true });
-  return safeUpdate(base, patch);
+  return staleAfterSave(schoolId, await safeUpdate(base, patch));
 }
 
 /** Bulk term write — used by demo seeding or a full class import. */
@@ -769,7 +782,7 @@ export async function saveTermResults(schoolId, termId, classId, resultMap = {},
     });
   });
   if (Object.keys(patch).length === 0) return { synced: true };
-  return safeUpdate(base, patch);
+  return staleAfterSave(schoolId, await safeUpdate(base, patch));
 }
 /**
  * Mirrors the context's normalized marks/remarks into the year partition.
@@ -843,7 +856,7 @@ export async function syncResultTree(schoolId, marks = {}, remarks = {}, student
   });
 
   if (Object.keys(patch).length === 0) return { synced: true };
-  return safeUpdate(base, patch);
+  return staleAfterSave(schoolId, await safeUpdate(base, patch));
 }
 
 /** Clears one student's rows for every term (explicit cleanup only). */
@@ -856,13 +869,14 @@ export async function deleteStudentResults(schoolId, studentId, classId, year = 
     TERM_IDS.forEach((termId) => {
       patch[`${toDbClassId(classId)}/${termKey(termId)}/${studentMasterId}`] = null;
     });
-    return safeUpdate(dbPaths.yearResults(schoolId, yearKey), patch);
+    return staleAfterSave(schoolId,
+      await safeUpdate(dbPaths.yearResults(schoolId, yearKey), patch));
   }
   const patch = {};
   TERM_IDS.forEach((termId) => {
     patch[`${termId}/${toDbClassId(classId)}/${studentMasterId}`] = null;
   });
-  return safeUpdate(dbPaths.results(schoolId), patch);
+  return staleAfterSave(schoolId, await safeUpdate(dbPaths.results(schoolId), patch));
 }
 /**
  * Case-insensitive lookup for one pupil's enrollment inside one year's roster node.

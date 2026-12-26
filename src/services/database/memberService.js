@@ -1,5 +1,9 @@
 import {
+  canActorApprove as canActorApproveStore,
   executePendingLeave as executePendingLeaveStore,
+  isFullAdminTeacher,
+  isPlatformOwnerActor,
+  isSchoolAdminTeacher,
   isSoleAdmin as isSoleAdminStore,
   leaveSchool as leaveSchoolStore,
   readSchoolTeacher,
@@ -7,6 +11,7 @@ import {
   registerSchoolTeacher,
   removeTeacherRecord as removeTeacherRecordStore,
   restoreSoftRemovedTeacher,
+  setTeacherSchoolAdmin as setTeacherSchoolAdminStore,
   softRemoveTeacher,
   subscribeActiveSchoolTeachers,
   subscribeSchoolTeacher,
@@ -66,6 +71,26 @@ export async function setMemberAdmin(schoolId, memberId, isAdmin, actor = null) 
   return updateTeacherAdmin(schoolId, memberId, isAdmin, actor);
 }
 
+/**
+ * Appoint/remove a school admin — the single school-level concept
+ * (no school-level co-admin tier; co-admin exists only at website
+ * level as Super Co-Admin). makeAdmin: true = school admin
+ * (isAdmin+canApprove), false = ordinary teacher (both cleared).
+ * Actor must be a platform actor (Super Admin / Super Co-Admin) or a
+ * school admin of the school; founder targets are platform-only; the
+ * sole school admin cannot be removed (reason 'sole-admin').
+ * Returns { ok, reason?, member?, isAdmin? }.
+ */
+export async function setTeacherSchoolAdmin(schoolId, uid, makeAdmin, actor = null) {
+  return setTeacherSchoolAdminStore(schoolId, uid, makeAdmin, actor);
+}
+
+export { isFullAdminTeacher, isPlatformOwnerActor, isSchoolAdminTeacher };
+
+export async function canActorApprove(schoolId, actor) {
+  return canActorApproveStore(schoolId, actor);
+}
+
 export async function removeMember(schoolId, memberId, actor = null) {
   return softRemoveTeacher(schoolId, memberId, actor);
 }
@@ -123,6 +148,11 @@ export async function listMemberSchools(uid) {
       schoolId,
       name: row?.name || '',
       status: row?.status || '',
+      isFounder: row?.isFounder === true,
+      // School-admin-ness (legacy adminLevel tier ignored).
+      isAdmin: row?.isFounder === true || row?.isAdmin === true
+        || row?.canApprove === true,
+      canApprove: row?.canApprove === true,
       isDeleted: row?.isDeleted === true,
       updatedAt: row?.updatedAt || '',
     }))
@@ -140,6 +170,11 @@ export default {
   setMemberStatus,
   setMemberApprover,
   setMemberAdmin,
+  setTeacherSchoolAdmin,
+  canActorApprove,
+  isFullAdminTeacher,
+  isPlatformOwnerActor,
+  isSchoolAdminTeacher,
   removeMember,
   restoreMember,
   updateMemberProfile,

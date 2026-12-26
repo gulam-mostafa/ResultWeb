@@ -54,6 +54,7 @@ import {
 } from '../services/database/promotionService.js';
 import { normalizeResultConfig, defaultResultConfig } from '../utils/resultConfig.js';
 import { flushOfflineQueue, pendingOfflineCount } from '../services/database/dbFallback.js';
+import { canRunPromotion } from '../utils/adminTier.js';
 import { useStudents } from '../hooks/useStudents.js';
 import { useResults } from '../hooks/useResults.js';
 
@@ -88,7 +89,7 @@ const makeId = (prefix) =>
 const asRecord = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const asList = (value) => Array.isArray(value) ? value.filter(Boolean) : [];
 export function SchoolDataProvider({ children }) {
-  const { user, schoolRef: authSchoolRef } = useAuth();
+  const { user, schoolRef: authSchoolRef, isPlatformAdmin, isOwnerViewing } = useAuth();
   const schoolId = user?.schoolId || '';
   const [schoolProfile, setSchoolProfile] = useState(() => normalizeSchoolProfile(user?.school || null));
   // The live profile can complete a tenant reference whose `schoolLocator` cache is
@@ -105,7 +106,16 @@ export function SchoolDataProvider({ children }) {
   const schoolRefKey = schoolRef
     ? `${schoolRef.divisionId}/${schoolRef.districtId}/${schoolRef.upazilaId}/${schoolRef.schoolId}`
     : '';
-  const canWriteTenant = user?.role === 'super_admin' || (user?.role === 'school_admin' && user?.status === MEMBER_STATUS.APPROVED);
+  // সুপার অ্যাডমিন / সুপার কো-অ্যাডমিন অন্য বিদ্যালয়ে ঢুকলে
+  // (isOwnerViewing) ওই বিদ্যালয়ে লেখার অধিকার থাকে, উত্তরণসহ।
+  // স্কুলের ভেতরে কোনো কো-অ্যাডমিন স্তর নেই — আগের নিয়মই: স্কুল
+  // অ্যাডমিন ও অনুমোদিত শিক্ষক উত্তরণ/লক-আনলক করতে পারেন।
+  const canWriteTenant = user?.role === 'super_admin' || isOwnerViewing || (user?.role === 'school_admin' && user?.status === MEMBER_STATUS.APPROVED);
+  const promotionAllowed = canRunPromotion(user, isPlatformAdmin);
+  const promotionRefusal = {
+    reason: 'no-permission',
+    message: 'বার্ষিক উত্তরণ/লক-আনলক করার অনুমতি নেই — স্কুল অ্যাডমিন, অনুমোদিত শিক্ষক, সুপার অ্যাডমিন বা সুপার কো-অ্যাডমিনই এটি করতে পারেন।',
+  };
   // The profile's academic year is the partition key; `'2026'` is the app default.
   const activeYear = useMemo(
     () => normalizeSessionYear(academicYearOf(schoolProfile), DEFAULT_ACTIVE_YEAR),
@@ -158,6 +168,15 @@ export function SchoolDataProvider({ children }) {
   useEffect(() => {
     if (viewYearOverride && viewYearOverride === activeYear) setViewYearOverride(null);
   }, [viewYearOverride, activeYear]);
+  // বিদ্যালয় বদলালে (সুপার অ্যাডমিন/কো-অ্যাডমিন অন্য স্কুলে ঢুকলে/বের হলে) আগের স্কুলে আটকানো
+  // সাল নতুন স্কুলে যাবে না — view নতুন স্কুলের সক্রিয় সাল অনুসরণ করবে।
+  const viewYearSchoolRef = useRef(schoolRefKey);
+  useEffect(() => {
+    if (viewYearSchoolRef.current !== schoolRefKey) {
+      viewYearSchoolRef.current = schoolRefKey;
+      setViewYearOverride(null);
+    }
+  }, [schoolRefKey]);
   const isReadOnly = isYearReadOnly(viewYear, activeYear);
   const isReadOnlyRef = useRef(isReadOnly);
   isReadOnlyRef.current = isReadOnly;
@@ -789,6 +808,7 @@ export function SchoolDataProvider({ children }) {
     // গন্তব্য সালটাই সক্রিয় সাল হয় (যেমন ২০২৬ → ২০২৭, যখন ২০২৭ সক্রিয়)।
     // অন্য সব ক্ষেত্রে লক করা সালে প্রমোশন আগের মতোই বন্ধ থাকবে।
     const isLatePromotion = Number(sourceYear) < Number(activeYear) && targetYear === activeYear;
+    if (!promotionAllowed) return { ...empty, ...promotionRefusal };
     if (!canWriteTenant || (isReadOnlyRef.current && !isLatePromotion)) return { ...empty, reason: 'read-only' };
     // The "already complete" guard must read the SOURCE year's log, not the
     // active year's: promoting a class in a viewed future year is refused
@@ -899,7 +919,7 @@ export function SchoolDataProvider({ children }) {
       yearActivated = saved?.synced === true;
     }
     return { ...result, completionRecorded, yearActivated, yearComplete };
-  }, [schoolId, activeYear, canWriteTenant, advanceAcademicYear, runCloudSave, saveProfile, user?.uid, user?.name, user?.email]);
+  }, [schoolId, activeYear, canWriteTenant, promotionAllowed, advanceAcademicYear, runCloudSave, saveProfile, user?.uid, user?.name, user?.email]);
 
   /**
    * Undoes ONE class's promotion (safe, standard): the next-year enrolments and
@@ -920,6 +940,7 @@ export function SchoolDataProvider({ children }) {
     // আনলক (undo) লক করা সালেও চলবে — এটাই লক করা শ্রেণি ঠিক করার একমাত্র রাস্তা।
     // নতুন প্রমোশন advanceClassYear-এর read-only গেটেই আটকায়; এখানে শুধু
     // সার্ভিসের নিজের নিরাপত্তা যাচাই (পরের সালে ভর্তি/নম্বর/উপস্থিতি) প্রযোজ্য।
+    if (!promotionAllowed) return { synced: false, ...promotionRefusal };
     if (!schoolId || !classId || !canWriteTenant) {
       return { synced: false, reason: 'read-only' };
     }
@@ -937,7 +958,7 @@ export function SchoolDataProvider({ children }) {
       else setViewedPromotionState(await readPromotionState(schoolId, sourceYear));
     }
     return result;
-  }, [schoolId, activeYear, canWriteTenant, runCloudSave, user?.uid, user?.name, user?.email, user?.role]);
+  }, [schoolId, activeYear, canWriteTenant, promotionAllowed, runCloudSave, user?.uid, user?.name, user?.email, user?.role]);
 
   /**
    * Locks EVERY class of a locked (past) year in one click — the "লক" button.
@@ -947,6 +968,7 @@ export function SchoolDataProvider({ children }) {
    */
   const lockAllClasses = useCallback(async (year = activeYear) => {
     const sourceYear = normalizeSessionYear(year, activeYear);
+    if (!promotionAllowed) return { synced: false, locked: [], ...promotionRefusal };
     if (!schoolId || !canWriteTenant) {
       return { synced: false, locked: [] };
     }
@@ -960,7 +982,7 @@ export function SchoolDataProvider({ children }) {
       else setViewedPromotionState(await readPromotionState(schoolId, sourceYear));
     }
     return result;
-  }, [schoolId, activeYear, canWriteTenant, runCloudSave, user?.uid, user?.name, user?.email, user?.role]);
+  }, [schoolId, activeYear, canWriteTenant, promotionAllowed, runCloudSave, user?.uid, user?.name, user?.email, user?.role]);
 
   /**
    * Reactivates a year (Topbar year form): the year becomes active, and if it
@@ -970,6 +992,7 @@ export function SchoolDataProvider({ children }) {
    */
   const reactivateYear = useCallback(async (year) => {
     const yearKey = normalizeSessionYear(year, activeYear);
+    if (!promotionAllowed) return { synced: false, unlocked: [], ...promotionRefusal };
     if (!schoolId || !yearKey || !canWriteTenant) return { synced: false, unlocked: [] };
     const actor = { uid: user?.uid ?? '', name: user?.name ?? '', email: user?.email ?? '', role: user?.role ?? '' };
     const result = await runCloudSave(
@@ -982,7 +1005,7 @@ export function SchoolDataProvider({ children }) {
       else setViewedPromotionState(fresh);
     }
     return result ?? { synced: false, unlocked: [] };
-  }, [schoolId, activeYear, canWriteTenant, runCloudSave, user?.uid, user?.name, user?.email, user?.role]);
+  }, [schoolId, activeYear, canWriteTenant, promotionAllowed, runCloudSave, user?.uid, user?.name, user?.email, user?.role]);
 
   /** Classes still waiting for promotion (with pupils, no completion record). */
   const promotionPending = useMemo(
@@ -1074,6 +1097,11 @@ export function SchoolDataProvider({ children }) {
     if (autoPromotionRanRef.current) return;
     if (!promotionStateLoaded || hydrating) return;
     if (!schoolId || !schoolRef || !canWriteTenant) return;
+    if (!promotionAllowed) return;
+    // সুপার অ্যাডমিন/সুপার কো-অ্যাডমিন অন্য বিদ্যালয়ে শুধু দেখতে ঢুকলেও
+    // জানুয়ারির স্বয়ংক্রিয় উত্তরণ চলবে না — ওই স্কুলের উত্তরণ তিনি
+    // নিজে বোতাম চেপেই করবেন।
+    if (isOwnerViewing) return;
     if (isReadOnly) return;
     // The auto-run belongs to the ACTIVE year only: its pending list and its
     // decisions are built from the active year's roster. Running it while
@@ -1111,7 +1139,7 @@ export function SchoolDataProvider({ children }) {
     })().catch(() => {});
   }, [
     promotionStateLoaded, hydrating, schoolId, schoolRef, canWriteTenant, isReadOnly,
-    viewYear, activeYear, promotionState, dataset.students, getStudentResult, advanceClassYear, user?.uid,
+    viewYear, activeYear, promotionState, dataset.students, getStudentResult, advanceClassYear, user?.uid, promotionAllowed,
   ]);
 
 
@@ -1171,6 +1199,7 @@ export function SchoolDataProvider({ children }) {
       undoClassPromotion,
       lockAllClasses,
       reactivateYear,
+      canRunPromotion: promotionAllowed,
       // sync status
       syncState,
       isOnline,
@@ -1247,6 +1276,7 @@ export function SchoolDataProvider({ children }) {
       undoClassPromotion,
       lockAllClasses,
       reactivateYear,
+      promotionAllowed,
       syncState,
       isOnline,
       hydrating,

@@ -17,24 +17,23 @@ import { toBanglaNumber, formatBanglaDate } from '../utils/banglaNumberFormatter
 import {
   removeMember,
   restoreMember,
-  setMemberAdmin,
   setMemberApprover,
   setMemberStatus,
   subscribeMembers,
 } from '../services/database/index.js';
+import { setTeacherSchoolAdmin } from '../services/database/memberService.js';
+import OwnerBadge from '../components/admin/OwnerBadge.jsx';
+import { isFullAdminMember } from '../utils/adminTier.js';
 import { Card, CardHeader, EmptyState } from '../components/ui/Primitives.jsx';
 import { useToast } from '../components/ui/Toast.jsx';
 import { clsx } from '../utils/clsx.js';
 
 const asList = (record) => Object.values(record || {}).filter((member) => member?.uid);
 
-const roleTags = (member) => {
-  const tags = [];
-  if (member.isFounder) tags.push({ label: 'প্রতিষ্ঠাতা অ্যাডমিন', tone: 'bg-amber-100 text-amber-800' });
-  if (member.isAdmin && !member.isFounder) tags.push({ label: 'কো-অ্যাডমিন', tone: 'bg-violet-100 text-violet-800' });
-  if (member.canApprove && !member.isFounder) tags.push({ label: 'অনুমোদনকারী', tone: 'bg-brand-100 text-brand-800' });
-  return tags;
-};
+// ভূমিকার ব্যাজ নেই — শুধু ফাউন্ডারের নামেই "ফাউন্ডার" ব্যাজ
+// (OwnerBadge)। বিদ্যালয়ের ভেতরে ভূমিকা দুটোই: স্কুল অ্যাডমিন / শিক্ষক
+// (সাধারণ লেখায় দেখায়)। সুপার অ্যাডমিন/সুপার কো-অ্যাডমিন ওয়েবসাইট-স্তরের
+// ভূমিকা — তা শুধু অ্যাডমিন প্যানেল থেকে বদলায়।
 
 function MemberMeta({ member }) {
   const approverLabel = member.approvedByName || member.approvedBy || '';
@@ -44,14 +43,10 @@ function MemberMeta({ member }) {
         <Link to={`/teachers/${member.uid}`} className="truncate hover:text-brand-700 hover:underline" title="বিস্তারিত দেখুন">
           {member.name || 'নামহীন শিক্ষক'}
         </Link>
-        {roleTags(member).map((tag) => (
-          <span key={tag.label} className={clsx('badge', tag.tone)}>
-            {tag.label}
-          </span>
-        ))}
+        <OwnerBadge uid={member.uid} showSelf />
       </p>
       <p className="mt-0.5 truncate text-[11px] text-slate-500">
-        {member.designation || 'শিক্ষক'} · {member.email || member.phone || member.uid}
+        {member.designation || 'শিক্ষক'} · {isFullAdminMember(member) ? 'স্কুল অ্যাডমিন' : 'শিক্ষক'} · {member.email || member.phone || member.uid}
       </p>
       {member.createdAt ? (
         <p className="text-[10px] text-slate-400">আবেদন: {formatBanglaDate(member.createdAt)}</p>
@@ -67,7 +62,7 @@ function MemberMeta({ member }) {
 }
 
 export default function TeacherManagementPage() {
-  const { user, canApproveTeachers } = useAuth();
+  const { user, canApproveTeachers, isPlatformAdmin, isSuperAdmin, isSuperCoAdmin, isOwnerViewing } = useAuth();
   const toast = useToast();
   const [members, setMembers] = useState({});
   const [busyId, setBusyId] = useState('');
@@ -118,7 +113,7 @@ export default function TeacherManagementPage() {
     [approved, user],
   );
 
-  const canDelegateAdmin = Boolean(user?.isFounder || user?.isAdmin);
+  const canDelegateAdmin = Boolean(isPlatformAdmin || isOwnerViewing || isFullAdminMember(user));
 
   const act = async (member, action, value) => {
     if (!user?.schoolId || busyId) return;
@@ -127,7 +122,18 @@ export default function TeacherManagementPage() {
     let result = { synced: false };
     if (action === 'status') result = await setMemberStatus(user.schoolId, member.uid, value, user);
     else if (action === 'approver') result = await setMemberApprover(user.schoolId, member.uid, value, user);
-    else if (action === 'admin') result = await setMemberAdmin(user.schoolId, member.uid, value, user);
+    else if (action === 'admin') {
+      // স্কুল অ্যাডমিন বানানো/সরানো — boolean (true = স্কুল অ্যাডমিন)।
+      const actor = {
+        ...(user ?? {}),
+        isSuperAdmin: Boolean(isSuperAdmin),
+        isSuperCoAdmin: Boolean(isSuperCoAdmin),
+        isPlatformAdmin: Boolean(isPlatformAdmin),
+        isOwnerViewing: Boolean(isOwnerViewing),
+      };
+      const adminResult = await setTeacherSchoolAdmin(user.schoolId, member.uid, Boolean(value), actor);
+      result = { synced: Boolean(adminResult?.ok ?? adminResult?.synced), reason: adminResult?.reason || '' };
+    }
     else if (action === 'remove') result = await removeMember(user.schoolId, member.uid, user);
     else if (action === 'restore') result = await restoreMember(user.schoolId, member.uid, user);
     setBusyId('');
@@ -139,7 +145,13 @@ export default function TeacherManagementPage() {
           : action === 'restore'
             ? 'শিক্ষককে ফিরিয়ে আনা হয়েছে — আবার অনুমোদনের জন্য অপেক্ষমাণ তালিকায় যাবে।'
             : 'পরিবর্তন সংরক্ষণ হয়েছে।'
-        : 'পরিবর্তন সংরক্ষণ করা যায়নি; অনুমতি ও সংযোগ যাচাই করে আবার চেষ্টা করুন।',
+        : (result?.reason === 'sole-admin'
+          ? 'এই বিদ্যালয়ের একমাত্র স্কুল অ্যাডমিন — আগে আরেকজনকে স্কুল অ্যাডমিন করুন, তারপর ভূমিকা সরানো যাবে।'
+          : result?.reason === 'founder' || result?.reason === 'founder-protected'
+            ? 'বিদ্যালয়ের প্রতিষ্ঠাতার ভূমিকা এভাবে সরানো যায় না।'
+            : result?.reason === 'no-permission'
+              ? 'এই কাজের অনুমতি নেই।'
+              : 'পরিবর্তন সংরক্ষণ করা যায়নি; অনুমতি ও সংযোগ যাচাই করে আবার চেষ্টা করুন।'),
     });
     if (result?.synced) toast.success('সংরক্ষণ হয়েছে');
     else toast.error('সংরক্ষণ করা যায়নি — আবার চেষ্টা করুন');
@@ -157,7 +169,7 @@ export default function TeacherManagementPage() {
         <EmptyState
           icon={ShieldAlert}
           title="এই প্যানেল দেখার অনুমতি নেই"
-          message="শিক্ষক অনুমোদন ও ক্ষমতা ব্যবস্থাপনা শুধু প্রতিষ্ঠাতা অ্যাডমিন বা অনুমোদিত ক্ষমতাধারী শিক্ষকের জন্য প্রযোজ্য।"
+          message="শিক্ষক অনুমোদন ও ক্ষমতা ব্যবস্থাপনা শুধু স্কুল অ্যাডমিন বা অনুমোদন-ক্ষমতাধারী শিক্ষকের জন্য প্রযোজ্য।"
         />
       </Card>
     );
@@ -169,7 +181,7 @@ export default function TeacherManagementPage() {
         <div>
           <h1 className="text-xl font-extrabold">শিক্ষক ম্যানেজমেন্ট</h1>
           <p className="mt-1 text-sm text-slate-500">
-            শিক্ষক আবেদন অনুমোদন/বাতিল, অ্যাডমিন ভূমিকা প্রদান এবং সদস্য অপসারণ করুন।
+            শিক্ষক আবেদন অনুমোদন/বাতিল, স্কুল অ্যাডমিন ভূমিকা প্রদান এবং সদস্য অপসারণ করুন।
           </p>
         </div>
         <div className="relative">
@@ -273,14 +285,24 @@ export default function TeacherManagementPage() {
                     </button>
                     <button
                       type="button"
-                      disabled={busy || !canDelegateAdmin}
+                      disabled={busy || !canDelegateAdmin || isFullAdminMember(member)}
                       className="btn-secondary btn-sm"
-                      onClick={() => act(member, 'admin', !member.isAdmin)}
-                      title="কো-অ্যাডমিন ভূমিকা পরিবর্তন (শুধু প্রতিষ্ঠাতা/কো-অ্যাডমিন)"
+                      onClick={() => act(member, 'admin', true)}
+                      title="স্কুল অ্যাডমিন বানান — অনুমোদন, প্রোফাইল ও উত্তরণসহ সব ক্ষমতা"
                     >
-                      {member.isAdmin ? <ShieldOff size={14} /> : <ShieldCheck size={14} />}
-                      {member.isAdmin ? 'অ্যাডমিন ভূমিকা সরান' : 'অ্যাডমিন বানান'}
+                      <ShieldCheck size={14} /> স্কুল অ্যাডমিন বানান
                     </button>
+                    {member.isAdmin ? (
+                      <button
+                        type="button"
+                        disabled={busy || !canDelegateAdmin}
+                        className="btn-secondary btn-sm"
+                        onClick={() => act(member, 'admin', false)}
+                        title="স্কুল অ্যাডমিন ভূমিকা সরিয়ে সাধারণ শিক্ষক করুন"
+                      >
+                        <ShieldOff size={14} /> ভূমিকা সরান
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       disabled={busy}

@@ -29,6 +29,8 @@ import { toBanglaNumber } from '../../utils/banglaNumberFormatter.js';
 import { schoolDisplayName, schoolLogoText, locationSubtitle, academicYearOf } from '../../utils/schoolProfile.js';
 import { clsx } from '../../utils/clsx.js';
 import { subscribeMembers } from '../../services/database/index.js';
+import OwnerBadge from '../admin/OwnerBadge.jsx';
+import { websiteRoleLabel } from '../../utils/adminTier.js';
 
 /** Navigation entries, each declaratively tied to the roles allowed to see them. */
 const NAV_ITEMS = [
@@ -126,6 +128,7 @@ const NAV_ITEMS = [
     label: 'আমার প্রোফাইল',
     icon: UserRound,
     roles: ['school_admin'],
+    hideWhenOwnerViewing: true,
     hint: 'প্রোফাইল, দায়িত্ব ও রেজাল্ট এন্ট্রি',
   },
   {
@@ -149,7 +152,11 @@ const NAV_ITEMS = [
 const COLLAPSED_KEY = 'resultweb.sidebarCollapsed';
 
 export default function Sidebar({ mobileOpen = false, onNavigate }) {
-  const { role, user, signOut, canApproveTeachers, canAccessAdminPanel } = useAuth();
+  const { role, user, signOut, canApproveTeachers, canAccessAdminPanel, isOwnerViewing, isSuperAdmin, isSuperCoAdmin, isFounderBadge } = useAuth();
+  // নিচের ভূমিকা-লেবেল: ফাউন্ডার/সুপার অ্যাডমিন/সুপার কো-অ্যাডমিন
+  // (ওয়েবসাইট-স্তর) থাকলে সেটাই; নইলে বিদ্যালয়ের ভূমিকা।
+  const roleLabel = websiteRoleLabel({ isSuperAdmin, isSuperCoAdmin, isFounderBadge })
+    ?? ROLE_LABELS[role] ?? 'ভূমিকা নেই';
   const { schoolProfile } = useSchoolData();
   const [pendingCount, setPendingCount] = useState(0);
   /**
@@ -192,7 +199,17 @@ export default function Sidebar({ mobileOpen = false, onNavigate }) {
     });
   }, [user?.schoolId, user?.uid, canApproveTeachers]);
 
-  const visibleItems = NAV_ITEMS.filter((item) => item.roles.includes(role) && (!item.approversOnly || canApproveTeachers) && (!item.adminPanelOnly || canAccessAdminPanel));
+  const visibleItems = NAV_ITEMS.filter((item) => {
+    // সুপার অ্যাডমিন/সুপার কো-অ্যাডমিন অন্য বিদ্যালয়ে ঢুকলে ওই
+    // বিদ্যালয়ের পুরো মেনুই দেখবেন; নিজের প্রোফাইল তখন লুকানো থাকে।
+    const roleOk = item.roles.includes(role)
+      || (isOwnerViewing && item.roles.includes('school_admin'));
+    if (!roleOk) return false;
+    if (item.hideWhenOwnerViewing && isOwnerViewing) return false;
+    if (item.approversOnly && !canApproveTeachers) return false;
+    if (item.adminPanelOnly && !canAccessAdminPanel) return false;
+    return true;
+  });
 
   return (
     <>
@@ -375,9 +392,12 @@ export default function Sidebar({ mobileOpen = false, onNavigate }) {
               {user?.avatarInitial ?? '?'}
             </span>
             <div className={clsx('min-w-0 flex-1', collapsed && 'lg:hidden')}>
-              <p className="truncate text-xs font-bold text-slate-900">{user?.name ?? 'অতিথি'}</p>
+              <p className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-900">
+                <span className="truncate">{user?.name ?? 'অতিথি'}</span>
+                <OwnerBadge uid={user?.uid} />
+              </p>
               <p className="truncate text-[10px] text-slate-500">
-                {ROLE_LABELS[role] ?? 'ভূমিকা নেই'}
+                {roleLabel}
               </p>
             </div>
             <button

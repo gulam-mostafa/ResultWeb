@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Crown, LogOut } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { useSchoolData } from '../../context/SchoolDataContext.jsx';
 import { academicYearOf, fullAddress, schoolDisplayName } from '../../utils/schoolProfile.js';
 import { lockedViewClass, yearLockBannerText } from '../../services/database/promotionService.js';
@@ -38,6 +40,8 @@ const ROUTE_TITLES = Object.freeze({
 export default function AppLayout({ title, subtitle }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
+  const { isOwnerViewing, ownerSchool, exitOwnerSchool, isSuperAdmin } = useAuth();
   const { schoolProfile, isReadOnly, isViewYearComplete, viewYear, activeYear, setViewYear } = useSchoolData();
   const pageTitle = title ?? ROUTE_TITLES[location.pathname]
     ?? (location.pathname.startsWith('/teachers/') ? 'শিক্ষকের বিস্তারিত' : 'ড্যাশবোর্ড');
@@ -52,6 +56,25 @@ export default function AppLayout({ title, subtitle }) {
           title={pageTitle}
           subtitle={subtitle}
         />
+        {isOwnerViewing && location.pathname !== '/admin' ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-bold text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Crown size={13} strokeWidth={2.5} aria-hidden="true" />
+              {isSuperAdmin ? 'সুপার অ্যাডমিন' : 'সুপার কো-অ্যাডমিন'} হিসেবে দেখছেন: {ownerSchool?.name || ownerSchool?.schoolName || ownerSchool?.schoolId || ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => { exitOwnerSchool(); navigate('/admin'); }}
+              className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-amber-800"
+            >
+              <LogOut size={11} aria-hidden="true" />
+              বেরিয়ে অ্যাডমিন প্যানেলে ফিরুন
+            </button>
+          </div>
+        ) : null}
         {isReadOnly ? (
           <div
             role="status"

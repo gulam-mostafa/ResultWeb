@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { Bar } from 'react-chartjs-2';
 import { useSchoolData } from '../context/SchoolDataContext.jsx';
 import PromotionJanuaryWarning from '../components/students/PromotionJanuaryWarning.jsx';
+import DashboardNotices from '../components/admin/DashboardNotices.jsx';
+import { websiteRoleLabel } from '../utils/adminTier.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { toBanglaNumber } from '../utils/banglaNumberFormatter.js';
 import { academicYearOf, addressLine, schoolDisplayName } from '../utils/schoolProfile.js';
@@ -12,7 +14,11 @@ import { Users, School, GraduationCap, FileText, Lightbulb, ArrowRight } from 'l
 
 export default function Dashboard() {
   const { summary, getClassAnalytics, getResultConfig, schoolProfile, viewYear, januaryWarning, autoPromotionNotice, isReadOnly } = useSchoolData();
-  const { user, canManageStudents } = useAuth();
+  const { user, canManageStudents, isSuperAdmin, isSuperCoAdmin, isFounderBadge } = useAuth();
+  // ভূমিকার নাম: ফাউন্ডার ব্যাজ থাকলে ফাউন্ডার; নইলে ওয়েবসাইট-স্তরের
+  // সুপার অ্যাডমিন/সুপার কো-অ্যাডমিন; নইলে বিদ্যালয়ের নিজের ভূমিকা।
+  const roleSubtitle = websiteRoleLabel({ isSuperAdmin, isSuperCoAdmin, isFounderBadge })
+    ?? (user?.isFounder || user?.isAdmin ? 'স্কুল অ্যাডমিন' : user?.canApprove ? 'অনুমোদনকারী শিক্ষক' : 'শিক্ষক');
   const analytics = getClassAnalytics('c5');
   // ৫ম শ্রেণির সাজেশনের সংখ্যা (গ্লোবাল + এই বিদ্যালয়ের) — কার্ডে দেখানোর জন্য।
   const [suggestionCounts, setSuggestionCounts] = useState({ global: {}, school: {} });
@@ -49,6 +55,7 @@ export default function Dashboard() {
     {(januaryWarning || autoPromotionNotice) && canManageStudents && !isReadOnly ? (
       <PromotionJanuaryWarning warning={januaryWarning} autoNotice={autoPromotionNotice} className="mb-4" />
     ) : null}
+    <DashboardNotices />
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <StatCard label="মোট শিক্ষার্থী" value={toBanglaNumber(summary.activeStudents)} hint="সক্রিয় শিক্ষার্থী" icon={Users} tone="brand" />
       <StatCard label="শ্রেণি" value={toBanglaNumber(summary.classCount)} hint="প্রাক-প্রাথমিক থেকে ৫ম" icon={School} tone="emerald" />
@@ -109,7 +116,7 @@ export default function Dashboard() {
       </div>
     </Card>
     <Card className="mt-5">
-      <CardHeader title="আপনার ভূমিকা" subtitle={user?.isFounder ? 'প্রতিষ্ঠাতা অ্যাডমিন' : user?.canApprove ? 'অনুমোদনকারী শিক্ষক' : 'শিক্ষক'} />
+      <CardHeader title="আপনার ভূমিকা" subtitle={roleSubtitle} />
       <p className="p-4 pt-0 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
         এই কর্মস্থলের সকল অনুমোদিত শিক্ষক একই ডেটা সম্পাদনা করেন — শিক্ষার্থী, উপস্থিতি, নম্বর ও বিদ্যালয়ের তথ্য। কোনো পরিবর্তন করলেই তা রিয়েলটাইমে সকল শিক্ষকের কাছে পৌঁছে যায়।
       </p>

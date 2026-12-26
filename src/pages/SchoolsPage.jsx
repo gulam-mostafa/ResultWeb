@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Building2, MapPin } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Building2, MapPin, ShieldCheck } from 'lucide-react';
+import { useAuth } from '../context/AuthContext.jsx';
 import { toBanglaNumber } from '../utils/banglaNumberFormatter.js';
 import { Card, CardHeader, Badge, EmptyState } from '../components/ui/Primitives.jsx';
 import { subscribeAllSchools } from '../services/database/index.js';
@@ -20,6 +22,7 @@ const flattenRegistry = (registry) => {
 };
 
 export default function SchoolsPage() {
+  const { canAccessAdminPanel } = useAuth() || {};
   const [registry, setRegistry] = useState({});
 
   useEffect(() => subscribeAllSchools((value) => setRegistry(value ?? {})), []);
@@ -30,6 +33,15 @@ export default function SchoolsPage() {
     <div className="mb-5">
       <h2 className="text-xl font-extrabold">বিদ্যালয় ডিরেক্টরি</h2>
       <p className="text-xs text-slate-500">সিস্টেম পরিচালকের জন্য নিবন্ধিত বিদ্যালয়ের তালিকা · {toBanglaNumber(schools.length)}টি প্রতিষ্ঠান</p>
+      {canAccessAdminPanel ? (
+        <p className="mt-2 text-xs text-slate-500">
+          সুপার অ্যাডমিন হিসেবে সব বিদ্যালয়ে প্রবেশ, ব্যবহারকারী ও কেন্দ্রীয় SMS
+          পরিচালনা করতে{' '}
+          <Link to="/admin" className="inline-flex items-center gap-1 font-bold text-brand-700 hover:underline">
+            <ShieldCheck size={12} aria-hidden="true" /> অ্যাডমিন প্যানেলে যান
+          </Link>
+        </p>
+      ) : null}
     </div>
     <Card padded={false}>
       <div className="p-4"><CardHeader title="নিবন্ধিত বিদ্যালয়" subtitle="schoolRegistry/{'{'}বিভাগ{'}'}/{'{'}জেলা{'}'}/{'{'}উপজেলা{'}'}" /></div>

@@ -21,6 +21,7 @@ import {
   todayDhaka,
 } from '../services/database/activityService.js';
 import { subscribeMembers } from '../services/database/memberService.js';
+import { isFullAdminMember } from '../utils/adminTier.js';
 
 const SECTION_ORDER = { 'ক': 0, 'খ': 1, 'গ': 2 };
 
@@ -52,7 +53,7 @@ const formatDate = (value) => {
  *   নম্বর সেই হারে হিসাব হয় (অটো কমানো হয় না)।
  */
 export default function StudentActivityPage() {
-  const { user } = useAuth();
+  const { user, isSuperAdmin, isSuperCoAdmin, isPlatformAdmin } = useAuth() || {};
   const toast = useToast();
   const {
     schoolId, schoolRef, viewYear, isReadOnly, isClassLocked,
@@ -74,10 +75,24 @@ export default function StudentActivityPage() {
   const [saving, setSaving] = useState(false);
   const bulkTableRef = useRef(null);
 
-  const isAdmin = Boolean(user?.isSuperAdmin || user?.isFounder || user?.isAdmin);
+  // সব শ্রেণি/শাখা/বিষয়ের অ্যাক্টিভিটি: সুপার অ্যাডমিন, সুপার কো-অ্যাডমিন
+  // ও স্কুল অ্যাডমিন (প্রতিষ্ঠাতাসহ) — বাকি শিক্ষক শুধু নিজের দায়িত্বের।
+  const isAdmin = Boolean(
+    isSuperAdmin || isSuperCoAdmin || isPlatformAdmin
+    || user?.isSuperAdmin || user?.isFounder || user?.isAdmin
+    || isFullAdminMember(user) || isFullAdminMember(member),
+  );
   const permissionUser = useMemo(
-    () => ({ ...(user ?? {}), assignments: member?.assignments }),
-    [user, member],
+    () => ({
+      ...(user ?? {}),
+      assignments: member?.assignments,
+      isSuperAdmin: Boolean(isSuperAdmin || user?.isSuperAdmin),
+      isSuperCoAdmin: Boolean(isSuperCoAdmin),
+      isAdmin: Boolean(user?.isAdmin || member?.isAdmin || isPlatformAdmin),
+      isFounder: Boolean(user?.isFounder || member?.isFounder),
+      canApprove: Boolean(user?.canApprove || member?.canApprove),
+    }),
+    [user, member, isSuperAdmin, isSuperCoAdmin, isPlatformAdmin],
   );
 
   // নিজের সদস্য-রেকর্ড (দায়িত্ব এখানেই থাকে)।

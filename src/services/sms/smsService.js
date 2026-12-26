@@ -289,13 +289,18 @@ export function centralSendReady(central) {
 
 /**
  * কেন্দ্রীয় সেটআপ (Worker URL/Shared Key/টপ-আপ) কে দেখতে ও বদলাতে পারবে —
- * শুধু প্ল্যাটফর্মের মালিক: super_admin, অথবা RTDB-র `platformAdmins/{uid}`
- * তালিকায় থাকা অ্যাকাউন্ট (AuthContext পড়ে দেয়)। সাধারণ শিক্ষক ও স্কুল
- * অ্যাডমিন (প্রতিষ্ঠাতা হলেও) নয় — প্রতিটা স্কুলেরই প্রতিষ্ঠাতা থাকে,
- * কেন্দ্রীয় বান্ডেল পুরো প্ল্যাটফর্মের। Rules-ও একই শর্তে লেখা আটকায়।
+ * শুধু সুপার অ্যাডমিন: super_admin ভূমিকা, অথবা RTDB-র
+ * `platformAdmins/{uid}` তালিকায় থাকা অ্যাকাউন্ট (AuthContext পড়ে
+ * isSuperAdmin হিসেবে দেয় — caller-কে সেটাই পাঠাতে হবে, super||co
+ * alias isPlatformAdmin নয়)। সুপার কো-অ্যাডমিন (platformCoAdmins)
+ * পারবে না; সাধারণ শিক্ষক ও স্কুল অ্যাডমিন (প্রতিষ্ঠাতা হলেও) নয় —
+ * প্রতিটা স্কুলেরই প্রতিষ্ঠাতা থাকে, কেন্দ্রীয় বান্ডেল পুরো
+ * প্ল্যাটফর্মের। Rules-ও একই শর্তে লেখা আটকায়।
  */
-export function canManageCentralSms(user, isPlatformAdmin) {
-  return user?.role === 'super_admin' || isPlatformAdmin === true;
+export function canManageCentralSms(user, isSuperAdminFlag) {
+  return user?.role === 'super_admin'
+    || user?.isSuperAdmin === true
+    || isSuperAdminFlag === true;
 }
 
 /**
@@ -453,6 +458,17 @@ export async function sendCentralSmsViaWorker({ schoolId, recipients = [], termI
     failed: (Number(prev.failed) || 0) + failed,
     segments: (Number(prev.segments) || 0) + sentSegments,
     cost: round2((Number(prev.cost) || 0) + totalCost),
+  }));
+  // অ্যাডমিন প্যানেলের জন্য একই হিসাব মাসভিত্তিক কেন্দ্রীয় নোডেও
+  // (smsCentralUsage/{মাস}/{schoolId}) — প্যানেল সব বিদ্যালয়ের ব্যবহার
+  // এক জায়গা থেকে দেখে। মূল হিসাব smsUsage-তেই থাকে, এটা অনুলিপি।
+  const centralPrev = asRecord(await safeRead(dbPaths.smsCentralUsageSchool(month, schoolId), null));
+  await safeUpdate(dbPaths.smsCentralUsageSchool(month, schoolId), cleanForCloud({
+    sent: (Number(centralPrev.sent) || 0) + sent,
+    failed: (Number(centralPrev.failed) || 0) + failed,
+    segments: (Number(centralPrev.segments) || 0) + sentSegments,
+    cost: round2((Number(centralPrev.cost) || 0) + totalCost),
+    updatedAt: new Date().toISOString(),
   }));
   // কেন্দ্রীয় ব্যালেন্স থেকে শুধু সত্যিই পাঠানো ভাগ কাটা — নতুন করে পড়ে
   // শুধু balance পাতাটা লেখা হয় (workerUrl/sharedKey ছোঁয়া হয় না)।

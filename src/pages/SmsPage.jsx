@@ -1,12 +1,13 @@
 /**
  * SmsPage — অভিভাবককে রেজাল্ট SMS পাঠানো (শুধু কেন্দ্রীয় বাল্ক SMS)।
  *
- * সাধারণ ইউজার: পাঠান / ইতিহাস। প্ল্যাটফর্ম অ্যাডমিন (super_admin অথবা
- * platformAdmins তালিকায় থাকা মালিক): পাঠান / ইতিহাস / টেমপ্লেট /
- * সেটিংস। পাঠানোর উপায় বেছে নেওয়ার কোনো অপশন নেই — সব SMS
+ * সাধারণ ইউজার: পাঠান / ইতিহাস। শুধু সুপার অ্যাডমিন: পাঠান / ইতিহাস /
+ * টেমপ্লেট / সেটিংস (সুপার কো-অ্যাডমিনও সাধারণ ইউজারের মতোই দেখেন —
+ * কেন্দ্রীয় সেটিংস/টপ-আপ তাঁর জন্য নয়)। পাঠানোর উপায় বেছে নেওয়ার
+ * কোনো অপশন নেই — সব SMS
  * Cloudflare Worker দিয়ে BulkSMSBD থেকে যায় (এক প্যাকেজে সব স্কুল,
  * BulkSMSBD-এর চাবি শুধু Worker-এর Secret-এ, Blaze/কার্ড লাগে না)।
- * প্ল্যাটফর্ম অ্যাডমিন সেটিংসে Worker URL + Shared Key দিলেই চালু।
+ * সুপার অ্যাডমিন সেটিংসে Worker URL + Shared Key দিলেই চালু।
  * কেন্দ্রীয় পাঠানো এখনই হয়; সময় ঠিক করে পাঠানোর অপশন নেই।
  */
 import { useEffect, useMemo, useState } from 'react';
@@ -64,10 +65,10 @@ function termNameOf(termId) {
 
 export default function SmsPage() {
   const toast = useToast();
-  const { user, isPlatformAdmin } = useAuth() || {};
-  // কেন্দ্রীয় সেটআপ শুধু প্ল্যাটফর্ম মালিকের — super_admin অথবা
-  // platformAdmins তালিকায় থাকা অ্যাকাউন্ট (স্কুলের প্রতিষ্ঠাতা হলেই নয়)।
-  const canManageCentral = canManageCentralSms(user, isPlatformAdmin);
+  const { user, isSuperAdmin } = useAuth() || {};
+  // কেন্দ্রীয় সেটআপ শুধু সুপার অ্যাডমিনের — সুপার কো-অ্যাডমিন, স্কুল
+  // অ্যাডমিন বা বিদ্যালয়ের প্রতিষ্ঠাতা হলেই নয়।
+  const canManageCentral = canManageCentralSms(user, isSuperAdmin);
   const schoolData = useSchoolData() || {};
   const {
     studentsByClass = {},
@@ -110,7 +111,7 @@ export default function SmsPage() {
   const [central, setCentral] = useState({ balance: 0, senderId: '', masking: false, rates: {}, workerUrl: '', sharedKey: '', updatedAt: '' });
   const [usage, setUsage] = useState({ sent: 0, failed: 0, segments: 0, cost: 0 });
 
-  // কেন্দ্রীয় Worker সেটআপ (প্ল্যাটফর্ম অ্যাডমিন) — central এলে বসে (নিচের effect)।
+  // কেন্দ্রীয় Worker সেটআপ (সুপার অ্যাডমিন) — central এলে বসে (নিচের effect)।
   const [workerUrlInput, setWorkerUrlInput] = useState('');
   const [sharedKeyInput, setSharedKeyInput] = useState('');
   const [savingWorker, setSavingWorker] = useState(false);
@@ -333,7 +334,7 @@ export default function SmsPage() {
     }
   };
 
-  // কেন্দ্রীয় Worker সেটআপ সংরক্ষণ (প্ল্যাটফর্ম অ্যাডমিন) — শুধু workerUrl/sharedKey
+  // কেন্দ্রীয় Worker সেটআপ সংরক্ষণ (সুপার অ্যাডমিন) — শুধু workerUrl/sharedKey
   // পাতা লেখা হয়, ব্যালেন্স/রেট ছোঁয়া হয় না।
   const handleSaveWorkerSetup = async () => {
     setSavingWorker(true);
@@ -699,7 +700,7 @@ export default function SmsPage() {
           <CardHeader title="SMS সেটিংস" subtitle="কেন্দ্রীয় বাল্ক SMS সেটআপ" />
           <div className="mt-4">
             <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
-                <p className="font-extrabold">কেন্দ্রীয় বান্ডেল সেটআপ (প্ল্যাটফর্ম অ্যাডমিন)</p>
+                <p className="font-extrabold">কেন্দ্রীয় বান্ডেল সেটআপ (সুপার অ্যাডমিন)</p>
                 <p className="mt-1 text-xs text-slate-500">Cloudflare Worker-এর ঠিকানা ও Shared Key দিন — সব স্কুল এই এক প্যাকেজ থেকে পাঠাবে, স্কুলের কোনো সেটআপ লাগবে না। BulkSMSBD API Key এখানে নয় — শুধু Cloudflare Worker-এর Secret-এ থাকবে।</p>
                 <div className="mt-4">
                   <p className="text-sm font-extrabold text-slate-700 dark:text-slate-200">সেটআপের ধাপ (একটা একটা করে শেষ করুন)</p>

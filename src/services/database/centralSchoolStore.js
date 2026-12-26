@@ -54,6 +54,111 @@ const asRecord = (value) => (value && typeof value === 'object' && !Array.isArra
 const isObjectRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const isLiveMember = (member) => Boolean(member) && member.isDeleted !== true;
 
+/* ------------------------------------------------------------------ *
+ * School admin model (no school-level tiers)
+ *
+ * A school has exactly two kinds of member: school admin and ordinary
+ * teacher. The first opener of a school is auto-admin (isFounder);
+ * a school admin appoints further admins. School-admin-ness is the
+ * legacy flag trio isFounder || isAdmin || canApprove — appointing an
+ * admin sets isAdmin+canApprove, removing clears both. The old
+ * school-level `adminLevel` tier field ('admin' | 'co-admin') is
+ * REMOVED: it is ignored when present on a record and only ever
+ * written as null (cleanup). "Co-admin" now exists only at website
+ * level: Super Admin (platformAdmins/{uid} or role 'super_admin')
+ * and Super Co-Admin (platformCoAdmins/{uid}); isPlatformAdmin is
+ * the alias for super||co. Founder = uid in platformOwnerBadges.
+ * ------------------------------------------------------------------ */
+
+/** Approved, non-deleted school admin (isFounder || isAdmin || canApprove). */
+export function isFullAdminTeacher(member) {
+  return Boolean(member)
+    && member.isDeleted !== true
+    && member.status === MEMBER_STATUS.APPROVED
+    && (member.isFounder === true
+      || member.isAdmin === true
+      || member.canApprove === true);
+}
+
+/** Alias with the current naming: school admin = full admin of the school. */
+export const isSchoolAdminTeacher = isFullAdminTeacher;
+
+/**
+ * Platform-level actor (Admin Panel): Super Admin or Super Co-Admin.
+ * Accepts any of the actor-snapshot flags AuthContext may carry —
+ * isSuperAdmin / isSuperCoAdmin / isPlatformAdmin (super||co alias) /
+ * role 'super_admin' / isOwnerViewing (owner inside a school).
+ */
+export function isPlatformOwnerActor(actor) {
+  return actor?.isSuperAdmin === true
+    || actor?.isSuperCoAdmin === true
+    || actor?.isPlatformAdmin === true
+    || actor?.isOwnerViewing === true
+    || actor?.role === 'super_admin';
+}
+
+const phoneDigitsOf = (phone) => String(phone ?? '').replace(/\D/g, '');
+
+/**
+ * Best-effort Admin Panel summary maintenance (`adminSchools/{schoolId}`).
+ * Writes ONLY the basic fields via a merge update, so teacher/student
+ * counts already stored are preserved untouched (members cannot read the
+ * summary back — owner-only read — so preservation is by construction).
+ * Never throws and never decides the main write's verdict.
+ */
+async function syncAdminSchoolSummary(schoolId, basics = {}, { markStale = false } = {}) {
+  if (!schoolId) return;
+  try {
+    const patch = cleanForCloud({
+      schoolId,
+      ...(basics.name !== undefined ? { name: basics.name ?? '' } : {}),
+      ...(basics.divisionId !== undefined ? { divisionId: basics.divisionId ?? '' } : {}),
+      ...(basics.districtId !== undefined ? { districtId: basics.districtId ?? '' } : {}),
+      ...(basics.upazilaId !== undefined ? { upazilaId: basics.upazilaId ?? '' } : {}),
+      ...(basics.emisCode !== undefined ? { emisCode: basics.emisCode ?? '' } : {}),
+      ...(basics.headTeacher !== undefined ? { headTeacher: basics.headTeacher ?? '' } : {}),
+      ...(basics.verified !== undefined ? { verified: Boolean(basics.verified) } : {}),
+      ...(basics.verifiedAt !== undefined ? { verifiedAt: basics.verifiedAt } : {}),
+      ...(basics.verifiedBy !== undefined ? { verifiedBy: basics.verifiedBy } : {}),
+      ...(basics.createdAt ? { createdAt: basics.createdAt } : {}),
+      ...(basics.academicYear ? { academicYear: basics.academicYear } : {}),
+      ...(basics.isDeleted !== undefined ? { isDeleted: Boolean(basics.isDeleted) } : {}),
+      ...(markStale ? { summaryStale: true, staleAt: new Date().toISOString() } : {}),
+      // updatedAt এখানে বসে না — ওটা শুধু প্যানেল backfill-এর হিসাবের
+      // সময়। basics লেখায় updatedAt এগিয়ে গেলে সংখ্যাহীন stub
+      // সারসংক্ষেপ কখনো due হতো না (প্যানেলে ০/০ দেখাত)।
+      basicsUpdatedAt: new Date().toISOString(),
+    });
+    await safeUpdate(`adminSchools/${schoolId}`, patch);
+  } catch {
+    /* summary maintenance must never break the main write */
+  }
+}
+
+/**
+ * Marks a school's Admin Panel summary stale after a teacher/student/
+ * result change (counts or the result metric may have moved). Members
+ * cannot read adminSchools to check existence (owner-only read), so
+ * this writes unconditionally: if no summary exists yet it creates an
+ * identified stub { schoolId, summaryStale, staleAt } for the panel to
+ * recompute from. `updatedAt` is deliberately NOT touched — it is the
+ * backfill's own computation stamp, and bumping it here would make a
+ * count-less stub look fresh forever (panel showing ০/০).
+ * Best-effort; never throws.
+ */
+export async function markAdminSchoolStale(schoolId) {
+  if (!schoolId) return;
+  try {
+    await safeUpdate(`adminSchools/${schoolId}`, {
+      schoolId,
+      summaryStale: true,
+      staleAt: new Date().toISOString(),
+    });
+  } catch {
+    /* best-effort only */
+  }
+}
+
 const slug = (value) => String(value ?? '').trim().toLowerCase()
   .replace(/[^\p{L}\p{N}\p{M}]+/gu, '_')
   .replace(/^_+|_+$/g, '')
@@ -892,6 +997,9 @@ export async function promoteStudentsToNextYear(location, currentYear, nextYear,
     return safeUpdate(path, value).catch(() => ({ synced: false }));
   }));
 
+  // উত্তরণে শিক্ষার্থী সংখ্যা/বছর বদলেছে — প্যানেল সারসংক্ষেপ stale।
+  if (primarySynced) await markAdminSchoolStale(normalized.schoolId);
+
   return {
     synced: primarySynced,
     partial: !secondaryResults.every((entry) => entry?.synced !== false),
@@ -1376,6 +1484,9 @@ async function writeClassPromotion({
     return safeUpdate(path, value).catch(() => ({ synced: false }));
   }));
 
+  // উত্তরণে শিক্ষার্থী সংখ্যা বদলাতে পারে — প্যানেল সারসংক্ষেপ stale।
+  if (primarySynced) await markAdminSchoolStale(normalized.schoolId);
+
   return {
     // The promotion is saved when the ROSTER write succeeded. Secondary/audit
     // writes never mark it as failed (that was the false "সেভ ব্যর্থ হয়েছে").
@@ -1527,6 +1638,7 @@ export async function registerSchoolInHierarchy(location, school) {
         isFounder: true,
         isAdmin: true,
         canApprove: true,
+        adminLevel: null,
         isDeleted: false,
         approvedAt: now,
         approvedBy: uid,
@@ -1568,6 +1680,21 @@ export async function registerSchoolInHierarchy(location, school) {
   rememberSchoolLocation(normalized);
 
   const synced = writes.every((entry) => entry?.synced !== false);
+  // Admin Panel summary basics (best-effort; counts preserved by merge).
+  // Runs after the founder + locator writes so membership rules can pass;
+  // a non-member caller is simply refused by rules and nothing breaks.
+  await syncAdminSchoolSummary(id, {
+    name: merged.name ?? merged.schoolName ?? existing?.name ?? '',
+    divisionId: normalized.divisionId,
+    districtId: normalized.districtId,
+    upazilaId: normalized.upazilaId,
+    emisCode: merged.emisCode ?? existing?.emisCode ?? '',
+    headTeacher: merged.headTeacher ?? '',
+    verified: Boolean(existing?.verified),
+    createdAt: currentProfile?.createdAt ?? now,
+    academicYear: activeYear,
+    isDeleted: false,
+  }, { markStale: true });
   return {
     synced,
     school: {
@@ -1612,10 +1739,21 @@ export async function setSchoolVerified(location, schoolId, verified, actorUid =
     schoolId,
   );
   const profilePath = `${getSchoolBasePath(normalized)}/profile`;
-  return safeMultiPathUpdate(Object.fromEntries([
+  const result = await safeMultiPathUpdate(Object.fromEntries([
     ...Object.entries(patch).map(([key, value]) => [`${indexPath}/${key}`, value]),
     ...Object.entries(patch).map(([key, value]) => [`${profilePath}/${key}`, value]),
   ]));
+  if (result?.synced !== false) {
+    await syncAdminSchoolSummary(schoolId, {
+      divisionId: normalized.divisionId,
+      districtId: normalized.districtId,
+      upazilaId: normalized.upazilaId,
+      verified: patch.verified,
+      verifiedAt: patch.verifiedAt,
+      verifiedBy: patch.verifiedBy,
+    });
+  }
+  return result;
 }
 
 export async function ensureDemoSchoolInHierarchy(extra = {}) {
@@ -1656,7 +1794,22 @@ export async function updateSchoolInHierarchy(location, schoolId, patch) {
     safeUpdate(`${getSchoolBasePath(normalized)}/profile`, cleanForCloud(pickProfileFields(merged)) ?? {}),
     safeUpdate(getSchoolLocatorPath(schoolId), { schoolId, ...normalized, updatedAt: now }),
   ]);
-  return { synced: results.every((entry) => entry?.synced !== false) };
+  const synced = results.every((entry) => entry?.synced !== false);
+  if (synced) {
+    await syncAdminSchoolSummary(schoolId, {
+      name: merged.name ?? merged.schoolName ?? '',
+      divisionId: normalized.divisionId,
+      districtId: normalized.districtId,
+      upazilaId: normalized.upazilaId,
+      emisCode: merged.emisCode ?? '',
+      headTeacher: merged.headTeacher ?? '',
+      ...(merged.verified !== undefined ? { verified: Boolean(merged.verified) } : {}),
+      ...(merged.createdAt ? { createdAt: merged.createdAt } : {}),
+      academicYear: normalizeSessionYear(merged.activeYear ?? merged.academicYear, '') || undefined,
+      isDeleted: Boolean(existing?.isDeleted),
+    }, { markStale: true });
+  }
+  return { synced };
 }
 
 export async function syncSchoolRegistryWithProfile(schoolId, previous = {}, next = {}) {
@@ -1713,7 +1866,20 @@ export async function syncSchoolRegistryWithProfile(schoolId, previous = {}, nex
     );
     if (oldIndexPath !== newIndexPath) results.push(await safeRemove(oldIndexPath));
   }
-  return { synced: results.every((entry) => entry?.synced !== false) };
+  const synced = results.every((entry) => entry?.synced !== false);
+  if (synced) {
+    // Profile-save path: keep the Admin Panel summary basics fresh too.
+    await syncAdminSchoolSummary(schoolId, {
+      name,
+      divisionId: newLocation.divisionId,
+      districtId: newLocation.districtId,
+      upazilaId: newLocation.upazilaId,
+      emisCode,
+      headTeacher: next.headTeacher ?? previous.headTeacher ?? '',
+      isDeleted: tombstoned,
+    }, { markStale: true });
+  }
+  return { synced };
 }
 
 export async function softDeleteSchoolInHierarchy(location, schoolId) {
@@ -1748,7 +1914,16 @@ export async function softDeleteSchoolInHierarchy(location, schoolId) {
       updatedAt: now,
     }),
   ]);
-  return { synced: results.every((entry) => entry?.synced !== false) };
+  const synced = results.every((entry) => entry?.synced !== false);
+  if (synced) {
+    await syncAdminSchoolSummary(schoolId, {
+      divisionId: normalized.divisionId,
+      districtId: normalized.districtId,
+      upazilaId: normalized.upazilaId,
+      isDeleted: true,
+    }, { markStale: true });
+  }
+  return { synced };
 }
 
 async function resolveSchoolTeachersPath(schoolId) {
@@ -1775,7 +1950,13 @@ export function subscribeSchoolTeachers(schoolId, callback, onStatus) {
     callback({ ...asRecord(legacy), ...asRecord(primary) });
   };
 
-  let offPrimary = safeSubscribe(dbPaths.teachers(schoolId), (value) => {
+  // Capture the initial path BEFORE hydration: while the location is
+  // uncached this is the legacy `schoolData/{id}/teachers`, and hydration
+  // fills the cache, so a fresh `dbPaths.teachers(schoolId)` afterwards
+  // would already return the hierarchical path and the upgrade below
+  // would never trigger.
+  const initialPath = dbPaths.teachers(schoolId);
+  let offPrimary = safeSubscribe(initialPath, (value) => {
     if (upgraded) return;
     primary = asRecord(value);
     emit();
@@ -1800,7 +1981,7 @@ export function subscribeSchoolTeachers(schoolId, callback, onStatus) {
     .then((location) => {
       if (disposed || !location) return;
       const hierarchical = `${getSchoolBasePath(location)}/teachers`;
-      if (!hierarchical || hierarchical === dbPaths.teachers(schoolId)) return;
+      if (!hierarchical || hierarchical === initialPath) return;
       const previous = offPrimary;
       attachPrimary(hierarchical);
       previous?.();
@@ -1854,7 +2035,13 @@ export function subscribeSchoolTeacher(schoolId, memberId, callback, onStatus) {
   let legacy = null;
   let disposed = false;
   const emit = () => { if (!disposed) callback(primary ?? legacy ?? null); };
-  let offPrimary = safeSubscribe(`${dbPaths.teachers(schoolId)}/${memberId}`, (value) => {
+  // Capture the initial path BEFORE hydration (same race as
+  // subscribeSchoolTeachers): while the location is uncached this is the
+  // legacy `schoolData/{id}/teachers/{memberId}`, and hydration fills the
+  // cache, so a fresh `dbPaths.teachers(schoolId)` afterwards would already
+  // return the hierarchical path and the upgrade below would never trigger.
+  const initialPath = `${dbPaths.teachers(schoolId)}/${memberId}`;
+  let offPrimary = safeSubscribe(initialPath, (value) => {
     primary = value && typeof value === 'object' ? value : null;
     emit();
   }, null, onStatus);
@@ -1866,7 +2053,7 @@ export function subscribeSchoolTeacher(schoolId, memberId, callback, onStatus) {
     .then((location) => {
       if (disposed || !location) return;
       const hierarchical = `${getSchoolBasePath(location)}/teachers/${memberId}`;
-      if (!hierarchical || hierarchical === `${dbPaths.teachers(schoolId)}/${memberId}`) return;
+      if (!hierarchical || hierarchical === initialPath) return;
       const previous = offPrimary;
       offPrimary = safeSubscribe(hierarchical, (value) => {
         primary = value && typeof value === 'object' ? value : null;
@@ -1967,6 +2154,7 @@ async function syncTeacherUserPointer(schoolId, member, location = null) {
     role: member.role ?? 'school_admin',
     name: member.name ?? '',
     email: member.email ?? '',
+    phone: member.phone ?? '',
     status: member.status ?? MEMBER_STATUS.PENDING,
     isDeleted: Boolean(member.isDeleted),
     updatedAt: now,
@@ -1978,10 +2166,44 @@ async function syncTeacherUserPointer(schoolId, member, location = null) {
       name: member.schoolName ?? '',
       status: member.status ?? MEMBER_STATUS.PENDING,
       role: member.role ?? 'school_admin',
+      adminLevel: null,
+      isFounder: member.isFounder === true,
+      isAdmin: member.isAdmin === true,
+      canApprove: member.canApprove === true,
       isDeleted: Boolean(member.isDeleted),
       updatedAt: now,
     })),
   ]);
+  // Admin Panel user-search entry (`adminSearch/users/{uid}`), self-written
+  // only (rules: self or owner write, owner read — so no read-merge is
+  // possible; a slash-key merge update preserves other schools' entries
+  // and any fields this record does not carry). Best-effort: excluded from
+  // the synced verdict so it can never break the pointer write.
+  try {
+    const digits = phoneDigitsOf(member.phone);
+    await safeUpdate(`adminSearch/users/${member.uid}`, cleanForCloud({
+      uid: member.uid,
+      ...(member.name ? { name: member.name } : {}),
+      ...(member.email ? { email: member.email } : {}),
+      ...(member.phone ? { phone: member.phone } : {}),
+      ...(digits ? { phoneDigits: digits } : {}),
+      role: member.role ?? 'school_admin',
+      [`schools/${schoolId}`]: cleanForCloud({
+        schoolId,
+        ...(member.schoolName ? { name: member.schoolName } : {}),
+        status: member.status ?? MEMBER_STATUS.PENDING,
+        isAdmin: member.isFounder === true || member.isAdmin === true
+          || member.canApprove === true,
+        isFounder: member.isFounder === true,
+        canApprove: member.canApprove === true,
+        isDeleted: Boolean(member.isDeleted),
+        updatedAt: now,
+      }),
+      updatedAt: now,
+    }));
+  } catch {
+    /* best-effort only */
+  }
   return { synced: results.every((entry) => entry?.synced !== false) };
 }
 
@@ -2006,6 +2228,7 @@ export async function registerSchoolTeacher(schoolId, member, { founder = false 
     isFounder: false,
     isAdmin: false,
     canApprove: false,
+    adminLevel: null,
     role: 'school_admin',
     isDeleted: false,
     createdAt: now,
@@ -2053,6 +2276,7 @@ export async function registerSchoolTeacher(schoolId, member, { founder = false 
       isFounder: true,
       isAdmin: true,
       canApprove: true,
+      adminLevel: null,
       role: 'school_admin',
       approvedAt: now,
       approvedBy: member.uid,
@@ -2072,81 +2296,252 @@ export async function registerSchoolTeacher(schoolId, member, { founder = false 
   return { ...result, synced: result.synced || pointer.synced, member: candidate, created: true };
 }
 
-async function canActorApprove(schoolId, actor) {
-  if (!actor?.uid || (actor.schoolId && actor.schoolId !== schoolId)) return false;
-  if (actor.role === 'super_admin') return true;
+/**
+ * May this actor approve/manage teachers of this school?
+ * - Platform actor (Super Admin / Super Co-Admin, see
+ *   isPlatformOwnerActor): always, in any school, member or not.
+ * - Otherwise the actor's OWN teacher record decides: approved school
+ *   admin (isFounder/isAdmin/canApprove). Ordinary approved teachers
+ *   do not qualify.
+ * - No record found (e.g. location not hydrated yet): fall back to the
+ *   actor snapshot's flags.
+ */
+export async function canActorApprove(schoolId, actor) {
+  if (!actor?.uid) return false;
+  if (isPlatformOwnerActor(actor)) return true;
+  if (actor.schoolId && actor.schoolId !== schoolId) return false;
   const member = await readSchoolTeacher(schoolId, actor.uid);
-  if (member) {
-    // শুধু অনুমোদিত প্রতিষ্ঠাতা/অ্যাডমিন/অনুমোদনকারী — সাধারণ অনুমোদিত
-    // শিক্ষক এতে পড়ে না। (আগের শর্তে status === 'approved' থাকায় যেকোনো
-    // অনুমোদিত শিক্ষকই "অনুমোদনকারী" হয়ে যেত — সেটা ছিল ভুল।)
-    return Boolean(
-      member.isDeleted !== true
-      && member.status === MEMBER_STATUS.APPROVED
-      && (member.isFounder || member.isAdmin || member.canApprove),
-    );
+  if (member) return isFullAdminTeacher(member);
+  return actor.isFounder === true || actor.isAdmin === true
+    || actor.canApprove === true;
+}
+
+/** All teacher records of a school, hierarchical merged over legacy. */
+async function readAllTeacherRecords(schoolId) {
+  const path = await resolveSchoolTeachersPath(schoolId);
+  const [primary, legacy] = await Promise.all([
+    safeRead(path, {}),
+    safeRead(dbPaths.legacyMembers(schoolId), {}),
+  ]);
+  return { ...asRecord(legacy), ...asRecord(primary) };
+}
+
+/** Full admins of the school other than `excludeUid` (sole-admin guard). */
+async function otherFullAdmins(schoolId, excludeUid) {
+  const teachers = await readAllTeacherRecords(schoolId);
+  return Object.values(teachers).filter((row) => (
+    row?.uid !== excludeUid && isFullAdminTeacher(row)
+  ));
+}
+
+/**
+ * Appoint/remove a school admin — the single school-level concept
+ * (there is no school-level co-admin tier anymore).
+ *
+ * `makeAdmin`: true = school admin (isAdmin+canApprove set),
+ * false = ordinary teacher (both cleared). The legacy `adminLevel`
+ * field is null-cleaned on every write.
+ * - Actor must be a platform actor (Super Admin / Super Co-Admin) or
+ *   a school admin of THIS school; ordinary teachers are refused.
+ * - Target must be an approved, non-deleted teacher.
+ * - Founder target: only a platform actor may change them; removing
+ *   admin from a founder also clears isFounder.
+ * - Sole school admin: removal is blocked for EVERYONE, platform
+ *   actors included — appoint another admin first
+ *   (`reason: 'sole-admin'`).
+ * - A legacy mirror record, when one exists, gets the same patch;
+ *   approvedMemberIndex is re-synced; the Admin Panel summary is
+ *   marked stale; the adminSearch entry is updated when the actor is
+ *   a platform actor and an entry already exists (school admins
+ *   cannot write another user's search entry — it self-heals on that
+ *   user's next login).
+ *
+ * @returns {Promise<{ok:boolean, reason?:string, member?:object, isAdmin?:boolean}>}
+ */
+export async function setTeacherSchoolAdmin(schoolId, uid, makeAdmin, actor = null) {
+  if (!schoolId || !uid) return { ok: false, reason: 'missing' };
+  const grant = makeAdmin === true;
+  const owner = isPlatformOwnerActor(actor);
+  if (!owner && !await canActorApprove(schoolId, actor)) {
+    return { ok: false, reason: 'no-permission' };
   }
-  return actor.isFounder === true || actor.isAdmin === true;
+  const located = await locateTeacherRecord(schoolId, uid);
+  const target = located.record;
+  if (!target) return { ok: false, reason: 'not-found' };
+  if (target.isDeleted === true || target.status !== MEMBER_STATUS.APPROVED) {
+    return { ok: false, reason: 'not-approved' };
+  }
+  if (target.isFounder === true && !owner) {
+    return { ok: false, reason: 'founder-protected' };
+  }
+  if (!grant && isFullAdminTeacher(target)) {
+    const others = await otherFullAdmins(schoolId, uid);
+    if (others.length === 0) return { ok: false, reason: 'sole-admin' };
+  }
+  const now = new Date().toISOString();
+  const patch = cleanForCloud({
+    isAdmin: grant,
+    canApprove: grant,
+    adminLevel: null,
+    // Platform actor removing admin from a founder clears the founder
+    // flag; every other combination leaves isFounder exactly as it was.
+    ...(target.isFounder === true && !grant
+      ? { isFounder: false }
+      : {}),
+    updatedAt: now,
+    ...(actor?.uid ? { updatedBy: actor.uid } : {}),
+  });
+  const { result, member: updated } = await writeTeacherRecord(schoolId, uid, patch, located);
+  if (result?.synced === false) return { ok: false, reason: 'write-failed', member: updated };
+  // Legacy mirror (or hierarchical counterpart) gets the identical patch.
+  try {
+    const mirrorPaths = [...new Set([
+      await resolveSchoolTeachersPath(schoolId),
+      dbPaths.teachers(schoolId),
+      dbPaths.legacyMembers(schoolId),
+    ])].filter((path) => path && path !== located.path);
+    for (const path of mirrorPaths) {
+      const mirror = await safeRead(`${path}/${uid}`, null);
+      if (mirror && typeof mirror === 'object') {
+        await safeUpdate(`${path}/${uid}`, patch);
+      }
+    }
+  } catch {
+    /* mirror sync is best-effort; the primary record already landed */
+  }
+  await syncApprovedMemberIndex(schoolId, uid, true);
+  await syncTeacherUserPointer(schoolId, updated);
+  if (owner) {
+    try {
+      const entry = await safeRead(`adminSearch/users/${uid}`, null);
+      if (entry && typeof entry === 'object') {
+        await safeUpdate(`adminSearch/users/${uid}`, cleanForCloud({
+          [`schools/${schoolId}/isAdmin`]: grant,
+          [`schools/${schoolId}/canApprove`]: grant,
+          [`schools/${schoolId}/adminLevel`]: null,
+          ...(target.isFounder === true && !grant
+            ? { [`schools/${schoolId}/isFounder`]: false }
+            : {}),
+          updatedAt: now,
+        }));
+      }
+    } catch {
+      /* best-effort only */
+    }
+  }
+  await markAdminSchoolStale(schoolId);
+  return { ok: true, member: updated, isAdmin: grant };
 }
 
 export async function updateTeacherStatus(schoolId, memberId, status, actor = null) {
   if (!schoolId || !memberId || !Object.values(MEMBER_STATUS).includes(status)) return { synced: false };
-  if (!await canActorApprove(schoolId, actor)) return { synced: false };
+  if (!await canActorApprove(schoolId, actor)) return { synced: false, reason: 'no-permission' };
   const located = await locateTeacherRecord(schoolId, memberId);
   const target = located.record;
-  if (!target || target.isFounder || target.isDeleted === true) return { synced: false };
+  if (!target || target.isDeleted === true) return { synced: false };
+  const owner = isPlatformOwnerActor(actor);
+  // Founder target: only the platform owner may change their status.
+  if (target.isFounder === true && !owner) return { synced: false, reason: 'founder-protected' };
+  // Rejecting/pending-ing the sole full admin would orphan the school.
+  if (status !== MEMBER_STATUS.APPROVED && isFullAdminTeacher(target)
+    && (await otherFullAdmins(schoolId, memberId)).length === 0) {
+    return { synced: false, reason: 'sole-admin' };
+  }
   const now = new Date().toISOString();
   const patch = { status, updatedAt: now };
   if (status === MEMBER_STATUS.APPROVED) {
+    // Approving never grants admin by itself — existing flags carry over
+    // (an admin flag implies the approver flag).
     patch.canApprove = Boolean(target.canApprove) || Boolean(target.isAdmin);
+    patch.adminLevel = null;
     patch.approvedAt = now;
     patch.approvedBy = actor?.uid || null;
     patch.approvedByName = actor?.name || actor?.email || actor?.uid || '';
   } else {
     patch.canApprove = false;
     patch.isAdmin = false;
+    patch.adminLevel = null;
+    // Owner rejecting a founder also clears the founder flag (demotion).
+    if (target.isFounder === true) patch.isFounder = false;
   }
   if (actor?.uid) patch.updatedBy = actor.uid;
   const { result, member } = await writeTeacherRecord(schoolId, memberId, patch, located);
   await syncTeacherUserPointer(schoolId, member);
   await syncApprovedMemberIndex(schoolId, memberId, status === MEMBER_STATUS.APPROVED);
+  await markAdminSchoolStale(schoolId);
   return result;
 }
 
 export async function updateTeacherApprover(schoolId, memberId, canApprove, actor = null) {
-  if (!schoolId || !memberId || !await canActorApprove(schoolId, actor)) return { synced: false };
+  if (!schoolId || !memberId || !await canActorApprove(schoolId, actor)) return { synced: false, reason: 'no-permission' };
   const located = await locateTeacherRecord(schoolId, memberId);
   const member = located.record;
-  if (!member || member.isFounder || member.isDeleted === true || member.status !== MEMBER_STATUS.APPROVED) return { synced: false };
-  const patch = { canApprove: Boolean(canApprove), updatedAt: new Date().toISOString() };
+  if (!member || member.isDeleted === true || member.status !== MEMBER_STATUS.APPROVED) return { synced: false };
+  // Founder target: only the platform owner (founder stays full admin via
+  // isFounder either way, so no sole-admin risk here).
+  if (member.isFounder === true && !isPlatformOwnerActor(actor)) {
+    return { synced: false, reason: 'founder-protected' };
+  }
+  const grant = Boolean(canApprove);
+  const patch = { canApprove: grant, adminLevel: null, updatedAt: new Date().toISOString() };
+  // Sole-admin guard: revoking the approver flag must not strip the
+  // school's last school admin (canApprove is one of the admin flags).
+  if (!grant && isFullAdminTeacher(member)
+    && !isFullAdminTeacher({ ...member, ...patch })
+    && (await otherFullAdmins(schoolId, memberId)).length === 0) {
+    return { synced: false, reason: 'sole-admin' };
+  }
   if (actor?.uid) patch.updatedBy = actor.uid;
   const { result, member: updated } = await writeTeacherRecord(schoolId, memberId, patch, located);
   await syncTeacherUserPointer(schoolId, updated);
+  await markAdminSchoolStale(schoolId);
   return result;
 }
 
 export async function updateTeacherAdmin(schoolId, memberId, isAdmin, actor = null) {
-  if (!schoolId || !memberId || !await canActorApprove(schoolId, actor)) return { synced: false };
+  if (!schoolId || !memberId || !await canActorApprove(schoolId, actor)) return { synced: false, reason: 'no-permission' };
   const located = await locateTeacherRecord(schoolId, memberId);
   const member = located.record;
-  if (!member || member.isFounder || member.isDeleted === true || member.status !== MEMBER_STATUS.APPROVED) return { synced: false };
+  if (!member || member.isDeleted === true || member.status !== MEMBER_STATUS.APPROVED) return { synced: false };
+  if (member.isFounder === true && !isPlatformOwnerActor(actor)) {
+    return { synced: false, reason: 'founder-protected' };
+  }
   const admin = Boolean(isAdmin);
+  const keepApprover = Boolean(member.canApprove && (actor?.isFounder || isPlatformOwnerActor(actor)));
   const patch = {
     isAdmin: admin,
-    canApprove: admin ? true : Boolean(member.canApprove && actor?.isFounder),
+    canApprove: admin ? true : keepApprover,
+    adminLevel: null,
     updatedAt: new Date().toISOString(),
   };
+  // Sole-admin guard: removing admin (with no approver flag kept) must
+  // not strip the school's last school admin.
+  if (!admin && isFullAdminTeacher(member)
+    && !isFullAdminTeacher({ ...member, ...patch })
+    && (await otherFullAdmins(schoolId, memberId)).length === 0) {
+    return { synced: false, reason: 'sole-admin' };
+  }
   if (actor?.uid) patch.updatedBy = actor.uid;
   const { result, member: updated } = await writeTeacherRecord(schoolId, memberId, patch, located);
   await syncTeacherUserPointer(schoolId, updated);
+  await markAdminSchoolStale(schoolId);
   return result;
 }
 
 export async function softRemoveTeacher(schoolId, memberId, actor = null) {
-  if (!schoolId || !memberId || !await canActorApprove(schoolId, actor)) return { synced: false };
+  if (!schoolId || !memberId || !await canActorApprove(schoolId, actor)) return { synced: false, reason: 'no-permission' };
   const located = await locateTeacherRecord(schoolId, memberId);
   const member = located.record;
-  if (!member || member.isFounder) return { synced: false };
+  if (!member) return { synced: false };
+  // Founder target: only the platform owner may remove them, and even the
+  // owner cannot remove the sole full admin (appoint another admin first).
+  if (member.isFounder === true && !isPlatformOwnerActor(actor)) {
+    return { synced: false, reason: 'founder-protected' };
+  }
+  if (isFullAdminTeacher(member)
+    && (await otherFullAdmins(schoolId, memberId)).length === 0) {
+    return { synced: false, reason: 'sole-admin' };
+  }
   const now = new Date().toISOString();
   const patch = cleanForCloud({
     isDeleted: true,
@@ -2155,16 +2550,19 @@ export async function softRemoveTeacher(schoolId, memberId, actor = null) {
     status: MEMBER_STATUS.REJECTED,
     canApprove: false,
     isAdmin: false,
+    adminLevel: null,
+    ...(member.isFounder === true ? { isFounder: false } : {}),
     updatedAt: now,
   });
   const { result, member: updated } = await writeTeacherRecord(schoolId, memberId, patch, located);
   await syncTeacherUserPointer(schoolId, updated);
   await syncApprovedMemberIndex(schoolId, memberId, false);
+  await markAdminSchoolStale(schoolId);
   return result;
 }
 
 export async function restoreSoftRemovedTeacher(schoolId, memberId, actor = null) {
-  if (!schoolId || !memberId || !await canActorApprove(schoolId, actor)) return { synced: false };
+  if (!schoolId || !memberId || !await canActorApprove(schoolId, actor)) return { synced: false, reason: 'no-permission' };
   const located = await locateTeacherRecord(schoolId, memberId);
   const member = located.record;
   if (!member || member.isDeleted !== true) return { synced: false };
@@ -2174,12 +2572,18 @@ export async function restoreSoftRemovedTeacher(schoolId, memberId, actor = null
     deletedAt: null,
     restoredAt: now,
     status: MEMBER_STATUS.PENDING,
+    // Restored teachers re-apply as ordinary pending members:
+    // no approver/admin flags survive a removal+restore cycle.
+    adminLevel: null,
+    isAdmin: false,
+    canApprove: false,
     updatedAt: now,
     ...(actor?.uid ? { updatedBy: actor.uid } : {}),
   });
   const { result, member: updated } = await writeTeacherRecord(schoolId, memberId, patch, located);
   await syncTeacherUserPointer(schoolId, updated);
   await syncApprovedMemberIndex(schoolId, memberId, false);
+  await markAdminSchoolStale(schoolId);
   return result;
 }
 
@@ -2190,14 +2594,13 @@ export async function restoreSoftRemovedTeacher(schoolId, memberId, actor = null
  */
 export async function isSoleAdmin(schoolId, memberId) {
   if (!schoolId || !memberId) return false;
-  const path = await resolveSchoolTeachersPath(schoolId);
-  const teachers = asRecord(await safeRead(path, {}));
-  return !Object.values(teachers).some((row) => (
-    row?.uid !== memberId
-    && row?.isDeleted !== true
-    && row?.status === MEMBER_STATUS.APPROVED
-    && (row?.isFounder === true || row?.isAdmin === true)
-  ));
+  const teachers = await readAllTeacherRecords(schoolId);
+  const target = Object.values(teachers).find((row) => row?.uid === memberId)
+    ?? await readSchoolTeacher(schoolId, memberId);
+  // Only a school admin can be the "sole admin" — an ordinary
+  // teacher leaving a founderless school is not blocked by this guard.
+  if (!isFullAdminTeacher(target)) return false;
+  return (await otherFullAdmins(schoolId, memberId)).length === 0;
 }
 
 async function canSelfManage(schoolId, actor) {
@@ -2221,6 +2624,7 @@ export async function removeTeacherRecord(schoolId, memberId, actor = null) {
   const removed = await safeRemove(`${located.path}/${memberId}`);
   await safeRemove(dbPaths.userSchool(memberId, schoolId));
   await syncApprovedMemberIndex(schoolId, memberId, false);
+  await markAdminSchoolStale(schoolId);
   return removed;
 }
 
@@ -2260,11 +2664,13 @@ export async function leaveSchool(schoolId, memberId, actor = null, { hard = fal
     status: MEMBER_STATUS.REJECTED,
     canApprove: false,
     isAdmin: false,
+    adminLevel: null,
     updatedAt: now,
   });
   const { result, member: updated } = await writeTeacherRecord(schoolId, memberId, patch, self.located);
   await syncTeacherUserPointer(schoolId, updated);
   await syncApprovedMemberIndex(schoolId, memberId, false);
+  await markAdminSchoolStale(schoolId);
   return { ...result, ok: result?.synced !== false, hard: false };
 }
 
@@ -2342,7 +2748,7 @@ export async function transferAssignments(schoolId, fromUid, toUid, actor = null
   }));
   if (wrote?.synced === false) return { ok: false, reason: 'write-failed' };
   let adminTransferred = false;
-  if (includeAdmin && (from.isAdmin === true || from.canApprove === true) && actor?.uid) {
+  if (includeAdmin && isFullAdminTeacher(from) && actor?.uid) {
     const adminResult = await updateTeacherAdmin(schoolId, toUid, true, actor);
     const approverResult = await updateTeacherApprover(schoolId, toUid, true, actor);
     adminTransferred = adminResult?.synced !== false && approverResult?.synced !== false;
@@ -2354,8 +2760,8 @@ export async function transferAssignments(schoolId, fromUid, toUid, actor = null
 /**
  * শিক্ষকের প্রোফাইল হালনাগাদ (নাম, মোবাইল, পদবি, যোগদানের তারিখ, যোগ্যতা, ঠিকানা)।
  *
- * নিজের প্রোফাইল নিজে এডিট করতে পারে; অন্য শিক্ষকের প্রোফাইল শুধু
- * অনুমোদনকারী (প্রতিষ্ঠাতা/কো-অ্যাডমিন/অনুমোদনকারী) বদলাতে পারে।
+ * নিজের প্রোফাইল নিজে এডিট করতে পারে; অন্য শিক্ষকের প্রোফাইল
+ * অ্যাডমিনও বদলাতে পারে না।
  * শুধু পাঠানো ফিল্ডগুলোই বদলায় — বাকিগুলো আগের মতো থাকে।
  */
 export async function updateTeacherProfile(schoolId, memberId, patch, actor = null) {

@@ -25,6 +25,8 @@ import {
   withdrawApplication,
 } from '../services/database/index.js';
 import TeacherAssignmentsEditor from '../components/teachers/TeacherAssignmentsEditor.jsx';
+import OwnerBadge from '../components/admin/OwnerBadge.jsx';
+import { isFullAdminMember } from '../utils/adminTier.js';
 import TeacherSubjectMarksForm from '../components/teachers/TeacherSubjectMarksForm.jsx';
 
 const STATUS_LABEL = {
@@ -472,13 +474,13 @@ export default function TeacherDetailPage({ memberIdProp = null }) {
               {String(member.name || 'শ').trim().slice(0, 1)}
             </span>
             <div>
-              <h1 className="text-lg font-extrabold">{member.name}</h1>
-              <p className="text-sm text-slate-500">{member.designation || 'শিক্ষক'}</p>
+              <h1 className="flex flex-wrap items-center gap-1.5 text-lg font-extrabold">
+                {member.name}
+                <OwnerBadge uid={member.uid || memberId} showSelf />
+              </h1>
+              <p className="text-sm text-slate-500">{member.designation || 'শিক্ষক'} · {isFullAdminMember(member) ? 'স্কুল অ্যাডমিন' : 'শিক্ষক'}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <Badge tone={STATUS_TONE[member.status] ?? 'slate'}>{STATUS_LABEL[member.status] ?? member.status}</Badge>
-                {member.isFounder ? <Badge tone="violet">প্রতিষ্ঠাতা অ্যাডমিন</Badge> : null}
-                {!member.isFounder && member.isAdmin ? <Badge tone="violet">কো-অ্যাডমিন</Badge> : null}
-                {member.canApprove ? <Badge tone="sky">অনুমোদনকারী</Badge> : null}
               </div>
             </div>
           </div>
