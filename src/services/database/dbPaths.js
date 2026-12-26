@@ -286,8 +286,10 @@ export const dbPaths = Object.freeze({
   /** `smsTemplates/{schoolId}` — এক বিদ্যালয়ের SMS টেমপ্লেট। */
   smsTemplates: (schoolId) => `smsTemplates/${segment(schoolId)}`,
   smsTemplate: (schoolId, templateId) => `smsTemplates/${segment(schoolId)}/${segment(templateId)}`,
-  /** `smsCentral` — কেন্দ্রীয় বান্ডেল (ব্যালেন্স, রেট, Sender ID)। */
+  /** `smsCentral` — কেন্দ্রীয় বান্ডেল (ব্যালেন্স, রেট, Sender ID, Worker URL/Shared Key)। */
   smsCentral: () => 'smsCentral',
+  /** `smsCentral/balance` — কেন্দ্রীয় ব্যালেন্সের পাতা (পাঠানোর পর শুধু এটাই কাটা হয়)। */
+  smsCentralBalance: () => 'smsCentral/balance',
   /** `smsUsage/{schoolId}` — এক বিদ্যালয়ের মাসভিত্তিক SMS ব্যবহার। */
   smsUsage: (schoolId) => `smsUsage/${segment(schoolId)}`,
   smsUsageMonth: (schoolId, month) => `smsUsage/${segment(schoolId)}/${segment(month)}`,

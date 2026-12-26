@@ -100,7 +100,11 @@
     },
     "smsCentral": {
       ".read": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('role').val() === 'school_admin')",
-      ".write": "auth != null && root.child('users').child(auth.uid).child('role').val() === 'super_admin'"
+      ".write": "auth != null && root.child('users').child(auth.uid).child('role').val() === 'super_admin'",
+      "balance": {
+        ".write": "auth != null && newData.exists() && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || root.child('users').child(auth.uid).child('role').val() === 'school_admin')",
+        ".validate": "newData.isNumber() && newData.val() >= 0 && (root.child('users').child(auth.uid).child('role').val() === 'super_admin' || (data.exists() && newData.val() <= data.val()))"
+      }
     },
     "smsUsage": {
       "$schoolId": {

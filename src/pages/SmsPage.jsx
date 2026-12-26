@@ -1,26 +1,16 @@
 /**
- * SmsPage — অভিভাবককে রেজাল্ট SMS পাঠানো।
+ * SmsPage — অভিভাবককে রেজাল্ট SMS পাঠানো (শুধু কেন্দ্রীয় বাল্ক SMS)।
  *
- * ট্যাব: পাঠান / ইতিহাস / টেমপ্লেট / সেটিংস।
- * - পাঠান: প্রান্তিক + শ্রেণি + শাখা বেছে, টেমপ্লেট লিখে, লাইভ প্রিভিউ + ভাগ
- *   (segment) + খরচ দেখে এখনই পাঠানো বা সময় ঠিক করে রাখা।
- * - ইতিহাস: কাকে কী পাঠানো হয়েছে, কোন প্রোভাইডার দিয়ে, কত খরচ।
- * - টেমপ্লেট: স্কুলের নিজের টেমপ্লেট (তৈরি/বদল/মোছা/ডিফল্ট)।
- * - সেটিংস: কেন্দ্রীয় বান্ডেল না নিজের নম্বর, প্রোভাইডারের ক্রম, Sender ID,
- *   নিজের চাবি, অটো-সেন্ড।
- *
- * পাঠানো হয় Cloud Function দিয়ে (চাবি ব্রাউজারে থাকে না) — প্রোভাইডার একটা
- * না চললে পরেরটা চেষ্টা করে (fallback)।
- * কার্ড/Blaze না থাকলে "সরাসরি পাঠান" — নিজের GreenWeb টোকেন দিয়ে ব্রাউজার
- * থেকে পাঠায় (GreenWeb ব্রাউজার থেকে ডাকতে দেয়, যাচাই করা 2026-12-05)।
- * ফোনের SMS বান্ডেল — কিউতে via:'phone' জব দেয়, ফোনের Termux ক্লায়েন্ট
- * নিজের নম্বর থেকে পাঠায় ("ফোনে পাঠানো হচ্ছে…" কার্ডে লাইভ অগ্রগতি দেখায়)।
- * কেন্দ্রীয় বান্ডেল — Cloud Function, Blaze/কার্ড না থাকায় এখনো বন্ধ
- * (handleSend-এ guard আছে — guard সরালেই চালু হবে)।
+ * সাধারণ ইউজার: পাঠান / ইতিহাস। সুপার অ্যাডমিন: পাঠান / ইতিহাস /
+ * টেমপ্লেট / সেটিংস। পাঠানোর উপায় বেছে নেওয়ার কোনো অপশন নেই — সব SMS
+ * Cloudflare Worker দিয়ে BulkSMSBD থেকে যায় (এক প্যাকেজে সব স্কুল,
+ * BulkSMSBD-এর চাবি শুধু Worker-এর Secret-এ, Blaze/কার্ড লাগে না)।
+ * সুপার অ্যাডমিন সেটিংসে Worker URL + Shared Key দিলেই চালু।
+ * কেন্দ্রীয় পাঠানো এখনই হয়; সময় ঠিক করে পাঠানোর অপশন নেই।
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { MessageSquare, Send, Clock, History, LayoutTemplate, Settings2, ChevronUp, ChevronDown, Trash2, Plus, Eye } from 'lucide-react';
+import { MessageSquare, Send, History, LayoutTemplate, Settings2, Trash2, Plus } from 'lucide-react';
 import { useSchoolData } from '../context/SchoolDataContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { CLASS_LEVELS, TERMS, getClassName } from '../utils/constants.js';
@@ -33,9 +23,12 @@ import {
   countSegments,
   parentPhonesOf,
   buildRecipients,
-  callSendSms,
-  sendDirectSms,
-  directSendReady,
+  studentIdsOf,
+  toggleSelectedStudentId,
+  sendCentralSmsViaWorker,
+  centralSendReady,
+  testCentralConnection,
+  centralSetupSteps,
   normalizeSmsConfig,
   subscribeSmsConfig,
   saveSmsConfig,
@@ -45,26 +38,21 @@ import {
   subscribeSmsCentral,
   subscribeSmsHistory,
   subscribeSmsUsage,
-  queueSmsJob,
-  subscribeSmsQueue,
-  cancelSmsJob,
-  enqueuePhoneSmsJob,
-  subscribePhoneStatus,
-  subscribeSmsJob,
 } from '../services/sms/smsService.js';
 import { DEFAULT_TEMPLATES, TEMPLATE_PLACEHOLDERS, renderTemplate } from '../services/sms/smsTemplates.js';
-import { safeRead, safeWrite } from '../services/database/dbFallback.js';
+import { safeRead, safeUpdate, safeWrite } from '../services/database/dbFallback.js';
 import { dbPaths } from '../services/database/dbPaths.js';
 
 const TERM_OPTIONS = TERMS.map((term) => ({ id: term.id, name: term.name }));
 const PROVIDER_LABELS = {
+  central: 'কেন্দ্রীয় বান্ডেল',
+  bulksmsbd: 'BulkSMSBD',
   greenweb: 'GreenWeb',
   smsgat: 'SMSGAT',
   qolek: 'Qolek',
   smsextreme: 'SMS Extreme',
 };
-const PROVIDER_VERIFIED = { greenweb: true, smsgat: true, qolek: false, smsextreme: false };
-const DEFAULT_RATES = { greenweb: 0.30, smsgat: 0.40, qolek: 0.28, smsextreme: 0.30 };
+const CENTRAL_DEFAULT_RATE = 0.35;
 const monthKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 const asRecord = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
 
@@ -75,6 +63,7 @@ function termNameOf(termId) {
 export default function SmsPage() {
   const toast = useToast();
   const { user } = useAuth() || {};
+  const isSuperAdmin = user?.role === 'super_admin';
   const schoolData = useSchoolData() || {};
   const {
     studentsByClass = {},
@@ -105,15 +94,8 @@ export default function SmsPage() {
   const [templateId, setTemplateId] = useState('');
   const [templateBody, setTemplateBody] = useState('');
   const [templateName, setTemplateName] = useState('');
-  const [scheduleAt, setScheduleAt] = useState('');
   const [sending, setSending] = useState(false);
-  // পাঠানোর উপায় config.sendPath-এ সংরক্ষিত (compose selector + Settings একই
-  // ফিল্ড লেখে) — এখানে কোনো আলাদা local state নেই।
-  const [phoneJobId, setPhoneJobId] = useState('');
-  const [phoneJob, setPhoneJob] = useState(null);
-  const [phoneStatus, setPhoneStatus] = useState({ lastSeen: '', phone: '' });
   const [sendProgress, setSendProgress] = useState(null);
-  const [scheduling, setScheduling] = useState(false);
   const [confirmSummary, setConfirmSummary] = useState(null);
   const [lastSummary, setLastSummary] = useState(null);
 
@@ -121,14 +103,21 @@ export default function SmsPage() {
   const [config, setConfig] = useState(() => normalizeSmsConfig(null));
   const [templates, setTemplates] = useState([]);
   const [history, setHistory] = useState([]);
-  const [central, setCentral] = useState({ balance: 0, senderId: '', masking: false, rates: {}, updatedAt: '' });
+  const [central, setCentral] = useState({ balance: 0, senderId: '', masking: false, rates: {}, workerUrl: '', sharedKey: '', updatedAt: '' });
   const [usage, setUsage] = useState({ sent: 0, failed: 0, segments: 0, cost: 0 });
-  const [queue, setQueue] = useState([]);
 
-  // Settings form state
-  const [settings, setSettings] = useState(() => normalizeSmsConfig(null));
-  const [savingSettings, setSavingSettings] = useState(false);
+  // কেন্দ্রীয় Worker সেটআপ (সুপার অ্যাডমিন) — central এলে বসে (নিচের effect)।
+  const [workerUrlInput, setWorkerUrlInput] = useState('');
+  const [sharedKeyInput, setSharedKeyInput] = useState('');
+  const [savingWorker, setSavingWorker] = useState(false);
   const [topUpAmount, setTopUpAmount] = useState('');
+  // কেন্দ্রীয় সেটআপ সহজ করা — সংযোগ পরীক্ষা + নিজের নম্বরে টেস্ট SMS।
+  const [connectionTest, setConnectionTest] = useState(null);
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [testNumber, setTestNumber] = useState('');
+  const [testSending, setTestSending] = useState(false);
+  const [testResult, setTestResult] = useState(null);
+  const [testSentOk, setTestSentOk] = useState(false);
 
   // Template editor state
   const [editingTemplate, setEditingTemplate] = useState(null);
@@ -138,42 +127,19 @@ export default function SmsPage() {
 
   useEffect(() => {
     if (!schoolId) return undefined;
-    const off1 = subscribeSmsConfig(schoolId, (next) => { setConfig(next); setSettings(next); });
+    const off1 = subscribeSmsConfig(schoolId, setConfig);
     const off2 = subscribeSmsTemplates(schoolId, setTemplates);
     const off3 = subscribeSmsHistory(schoolId, setHistory);
-    const off4 = subscribeSmsQueue(schoolId, setQueue);
-    const off5 = subscribeSmsUsage(schoolId, monthKey(), setUsage);
-    const off6 = subscribeSmsCentral(setCentral);
-    return () => { off1(); off2(); off3(); off4(); off5(); off6(); };
+    const off4 = subscribeSmsUsage(schoolId, monthKey(), setUsage);
+    const off5 = subscribeSmsCentral(setCentral);
+    return () => { off1(); off2(); off3(); off4(); off5(); };
   }, [schoolId]);
 
-  // ফোনে পাঠানোর লাইভ অগ্রগতি — জবের results-এ ok === true গোনা হয়।
-  const phoneJobResults = Array.isArray(phoneJob?.results)
-    ? phoneJob.results
-    : Object.values(asRecord(phoneJob?.results));
-  const phoneSentCount = phoneJobResults.filter((item) => asRecord(item).ok === true).length;
-  const phoneTotalCount = phoneJob?.recipients?.length ?? 0;
-  const phoneJobTerminal = phoneJob && ['sent', 'partial', 'failed'].includes(phoneJob.status);
-  const phoneJobStatusLabel = {
-    scheduled: 'অপেক্ষায়', sending: 'পাঠানো হচ্ছে', sent: 'পাঠানো হয়েছে',
-    partial: 'আংশিক পাঠানো হয়েছে', failed: 'ব্যর্থ হয়েছে', cancelled: 'বাতিল',
-  }[phoneJob?.status] || phoneJob?.status || 'অপেক্ষায়';
-  const phoneLastSeenMs = (() => {
-    const value = phoneStatus?.lastSeen;
-    if (typeof value === 'number') return value;
-    const parsed = Date.parse(String(value ?? ''));
-    return Number.isFinite(parsed) ? parsed : NaN;
-  })();
-  const phoneOnline = Number.isFinite(phoneLastSeenMs) && (Date.now() - phoneLastSeenMs) < 2 * 60 * 1000;
-
-  // ফোনের জব + ফোনের অবস্থা — জব শেষ (sent/partial/failed) হলে বা কম্পোজ
-  // ট্যাব ছাড়লে সাবস্ক্রিপশন বন্ধ হয় (শেষ মান state-এ থেকে যায়)।
+  // Worker URL/Shared Key ইনপুটে বসানো — central লোড হলে (মান বদলালে আবার)।
   useEffect(() => {
-    if (!schoolId || !phoneJobId || tab !== 'compose' || phoneJobTerminal) return undefined;
-    const offJob = subscribeSmsJob(schoolId, phoneJobId, setPhoneJob);
-    const offPhone = subscribePhoneStatus(schoolId, setPhoneStatus);
-    return () => { offJob(); offPhone(); };
-  }, [schoolId, phoneJobId, tab, phoneJobTerminal]);
+    setWorkerUrlInput(central.workerUrl || '');
+    setSharedKeyInput(central.sharedKey || '');
+  }, [central.workerUrl, central.sharedKey]);
 
   // ডিফল্ট টেমপ্লেট বসানো (কনফিগ/টেমপ্লেট এলে)।
   useEffect(() => {
@@ -193,11 +159,32 @@ export default function SmsPage() {
   }, [templates, config.defaultTemplateId]);
 
   const sections = useMemo(() => getSectionsOfClass(classId) ?? [], [getSectionsOfClass, classId]);
-  const classStudents = useMemo(() => {
-    const list = studentsByClass?.[classId] ?? [];
-    if (!sectionId) return list;
-    return list.filter((student) => (String(student?.section ?? '').trim() || 'ক') === sectionId);
-  }, [studentsByClass, classId, sectionId]);
+  const studentsFor = (nextClassId, nextSectionId) => {
+    const list = studentsByClass?.[nextClassId] ?? [];
+    if (!nextSectionId) return list;
+    return list.filter((student) => (String(student?.section ?? '').trim() || 'ক') === nextSectionId);
+  };
+  const classStudents = useMemo(
+    () => studentsFor(classId, sectionId),
+    // studentsFor শুধু studentsByClass পড়ে — নির্ভরতা সেটাই।
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [studentsByClass, classId, sectionId],
+  );
+
+  // শ্রেণি/শাখা বদলালে "বেছে বেছে" তালিকার সবাই আবার নির্বাচিত হয় —
+  // ইউজার চাইলে ম্যানুয়ালি বাদ দেবেন।
+  const handleClassChange = (nextClassId) => {
+    setClassId(nextClassId);
+    if (scope === 'selected') setSelectedIds(studentIdsOf(studentsFor(nextClassId, sectionId)));
+  };
+  const handleSectionChange = (nextSectionId) => {
+    setSectionId(nextSectionId);
+    if (scope === 'selected') setSelectedIds(studentIdsOf(studentsFor(classId, nextSectionId)));
+  };
+  const handleScopeChange = (nextScope) => {
+    setScope(nextScope);
+    if (nextScope === 'selected') setSelectedIds(studentIdsOf(classStudents));
+  };
 
   const resultOf = useMemo(() => {
     const cache = new Map();
@@ -257,53 +244,34 @@ export default function SmsPage() {
 
   const preview = built.recipients[0]?.message ?? '';
   const previewSegments = countSegments(preview);
+  // পাঠানোর একটাই উপায় — কেন্দ্রীয় বাল্ক SMS (Worker → BulkSMSBD)।
+  const centralReady = centralSendReady(central);
   const firstProvider = config.providerOrder[0] || 'greenweb';
-  const directReady = directSendReady(config);
-  // কার্যকর পথ = সংরক্ষিত sendPath; 'direct' সংরক্ষিত থাকলেও টোকেন না থাকলে
-  // ফোনে পড়ে (বাল্ক বোতাম তখন দেখায় না — নিচে "টোকেন দিন" হিন্ট আসে)।
-  // কিছু না থাকলে normalizeSmsConfig 'direct' দেয় (কেন্দ্রীয় কখনো ডিফল্ট নয়)।
-  const effectiveMethod = config.sendPath === 'direct' && !directReady ? 'phone' : config.sendPath;
-  const isDirect = effectiveMethod === 'direct';
-  const isPhone = effectiveMethod === 'phone';
-  const isCentral = effectiveMethod === 'function';
-  const baseRate = config.mode === 'own'
-    ? config.rates?.[firstProvider]?.nonMasking
-    : central.rates?.[firstProvider]?.nonMasking;
-  const rate = Number(((isDirect && directReady) ? DEFAULT_RATES.greenweb : (isPhone ? 0 : baseRate)) ?? DEFAULT_RATES[firstProvider] ?? 0.30);
+  // কেন্দ্রীয় দর — BulkSMSBD-এর দর আগে, নইলে প্রথম প্রোভাইডারের, নইলে ০.৩৫।
+  const centralRate = central.rates?.bulksmsbd?.nonMasking ?? central.rates?.[firstProvider]?.nonMasking ?? CENTRAL_DEFAULT_RATE;
+  const rate = Number(centralRate);
   const totalSegments = built.recipients.reduce((sum, item) => sum + countSegments(item.message).segments, 0);
   const totalCost = Math.round(totalSegments * rate * 100) / 100;
-  // কেন্দ্রীয় ব্যালেন্স শুধু Cloud Function পথে লাগে — সরাসরি/ফোনে নয়।
-  const balanceOk = effectiveMethod !== 'function' || config.mode !== 'central' || central.balance >= totalSegments;
+  const balanceOk = central.balance >= totalSegments;
+  const selectedCount = scope === 'selected' ? scopedStudents.length : classStudents.length;
 
   const toggleSelected = (studentId) => {
-    setSelectedIds((current) => (current.includes(studentId)
-      ? current.filter((id) => id !== studentId)
-      : [...current, studentId]));
-  };
-
-  // পাঠানোর উপায় বদল — mode + sendPath একসঙ্গে সংরক্ষণ হয়, যাতে Settings-এর
-  // "পাঠানোর ভাব"-এর সঙ্গে কখনো না মেলে (একটাই সত্য)।
-  const pickSendPath = async (option) => {
-    const patch = option === 'central'
-      ? { mode: 'central', sendPath: 'function' }
-      : option === 'bulk'
-        ? { mode: 'own', sendPath: 'direct' }
-        : { mode: 'own', sendPath: 'phone' };
-    const result = await saveSmsConfig(schoolId, patch);
-    if (!result?.synced) toast.error('পাঠানোর উপায় সংরক্ষণ হয়নি — আবার চেষ্টা করুন।');
+    setSelectedIds((current) => toggleSelectedStudentId(current, studentId));
   };
 
   const handleSend = async () => {
-    if (built.recipients.length === 0) { toast.error('পাঠানোর মতো প্রাপক নেই — নম্বর বা নম্বর (মার্কস) দেখুন।'); return; }
-    if (effectiveMethod === 'function') {
-      // GUARD: কেন্দ্রীয় বান্ডেল এখনো বন্ধ — Blaze/কার্ড প্রস্তুত হলে এই guard
-      // সরালেই confirmSend-এর function শাখা (callSendSms) চালু হবে।
-      toast.error('কেন্দ্রীয় বান্ডেল এখনো চালু হয়নি — কার্ড/Blaze লাগবে। কার্ড হলে চালু হবে।');
+    if (!centralReady) {
+      toast.error(isSuperAdmin
+        ? 'কেন্দ্রীয় বান্ডেল সেটআপ হয়নি — সেটিংসে Worker URL ও Shared Key দিন।'
+        : 'SMS এখনো চালু হয়নি — অ্যাডমিনের সাথে যোগাযোগ করুন।');
       return;
     }
-    // (guard সরলে এটা আবার কাজ করবে — কেন্দ্রীয় ব্যালেন্স কম থাকলে আটকাবে।)
-    if (effectiveMethod === 'function' && config.mode === 'central' && central.balance < totalSegments) {
-      toast.error(`কেন্দ্রীয় বান্ডেলে ${toBanglaNumber(central.balance)} SMS আছে, দরকার ${toBanglaNumber(totalSegments)} — ব্যালেন্স বাড়ান।`);
+    if (built.recipients.length === 0) { toast.error('পাঠানোর মতো প্রাপক নেই — নম্বর বা নম্বর (মার্কস) দেখুন।'); return; }
+    // কেন্দ্রীয় ব্যালেন্স কম থাকলে আটকাবে।
+    if (central.balance < totalSegments) {
+      toast.error(isSuperAdmin
+        ? `কেন্দ্রীয় বান্ডেলে ${toBanglaNumber(central.balance)} SMS আছে, দরকার ${toBanglaNumber(totalSegments)} — ব্যালেন্স বাড়ান।`
+        : `SMS ব্যালেন্স কম আছে — দরকার ${toBanglaNumber(totalSegments)} SMS। অ্যাডমিনের সাথে যোগাযোগ করুন।`);
       return;
     }
     setConfirmSummary({
@@ -311,7 +279,6 @@ export default function SmsPage() {
       segments: totalSegments,
       cost: totalCost,
       skipped: built.skipped.length,
-      method: effectiveMethod,
     });
   };
 
@@ -320,115 +287,30 @@ export default function SmsPage() {
     setSending(true);
     setSendProgress(null);
     try {
-      const method = confirmSummary.method === 'direct' && !directReady
-        ? 'phone'
-        : (confirmSummary.method || effectiveMethod);
-      if (method === 'phone') {
-        // ফোনের কিউতে দেওয়া — এখনই (sendAt = now), ফোন তুলে নিয়ে পাঠাবে।
-        setPhoneJob(null);
-        const queued = await enqueuePhoneSmsJob(schoolId, {
-          recipients: built.recipients,
-          termId,
-          classId,
-          sectionId: sectionId || '',
-          mode: config.mode,
-          sendAt: new Date().toISOString(),
-          createdBy: { uid: user?.uid || '', name: user?.name || '' },
-        });
-        if (!queued?.synced) throw new Error('ফোনের কিউতে দেওয়া যায়নি — আবার চেষ্টা করুন।');
-        setPhoneJobId(queued.id);
-        setConfirmSummary(null);
-        toast.success('ফোনে পাঠানো হচ্ছে — ফোন চালু রাখুন।');
-        return;
-      }
-      let summary;
-      if (method === 'direct' && directReady) {
-        summary = await sendDirectSms({
-          schoolId,
-          recipients: built.recipients,
-          termId,
-          classId,
-          token: config.ownCredentials?.greenweb?.token || '',
-          sentByName: user?.name || '',
-          onProgress: (done, total) => setSendProgress({ done, total }),
-        });
-      } else {
-        summary = await callSendSms({
-          schoolId,
-          recipients: built.recipients,
-          termId,
-          classId,
-          mode: config.mode,
-          sentByName: user?.name || '',
-        });
-      }
+      const summary = await sendCentralSmsViaWorker({
+        schoolId,
+        recipients: built.recipients,
+        termId,
+        classId,
+        workerUrl: central.workerUrl,
+        sharedKey: central.sharedKey,
+        rate,
+        sentByName: user?.name || '',
+        onProgress: (done, total) => setSendProgress({ done, total }),
+      });
       setLastSummary(summary);
       setConfirmSummary(null);
       if (summary.failed === 0) toast.success(`${toBanglaNumber(summary.sent)} জনে SMS পাঠানো হয়েছে।`);
       else toast.error(`${toBanglaNumber(summary.sent)} জনে গেছে, ${toBanglaNumber(summary.failed)} জনে যায়নি।`);
+      if (summary.errorMessage) {
+        toast.error(isSuperAdmin ? summary.errorMessage : 'কিছু SMS যায়নি — অ্যাডমিনের সাথে যোগাযোগ করুন।');
+      }
     } catch (error) {
-      toast.error(error?.message || 'SMS পাঠানো যায়নি।');
+      toast.error(isSuperAdmin ? (error?.message || 'SMS পাঠানো যায়নি।') : 'SMS পাঠানো যায়নি — অ্যাডমিনের সাথে যোগাযোগ করুন।');
     } finally {
       setSending(false);
       setSendProgress(null);
     }
-  };
-
-  const handleSchedule = async () => {
-    if (built.recipients.length === 0) { toast.error('পাঠানোর মতো প্রাপক নেই।'); return; }
-    if (effectiveMethod === 'function') { toast.error('কেন্দ্রীয় বান্ডেল এখনো চালু হয়নি — কার্ড/Blaze লাগবে। কার্ড হলে চালু হবে।'); return; }
-    if (isDirect && directReady) { toast.error('সময় ঠিক করে পাঠাতে Cloud Function লাগবে — এখনই পাঠান, বা ফোনের বান্ডেল বেছে নিন।'); return; }
-    if (!scheduleAt) { toast.error('পাঠানোর সময় দিন।'); return; }
-    const sendAt = new Date(scheduleAt);
-    if (Number.isNaN(sendAt.getTime()) || sendAt.getTime() <= Date.now()) {
-      toast.error('ভবিষ্যতের সময় দিন।');
-      return;
-    }
-    setScheduling(true);
-    try {
-      const job = {
-        recipients: built.recipients,
-        termId,
-        classId,
-        sectionId: sectionId || '',
-        mode: config.mode,
-        sendAt: sendAt.toISOString(),
-        createdBy: { uid: user?.uid || '', name: user?.name || '' },
-      };
-      // ফোন মোডে via:'phone' জব — সময় এলে ফোন তুলে নিয়ে পাঠাবে।
-      const result = isPhone ? await enqueuePhoneSmsJob(schoolId, job) : await queueSmsJob(schoolId, job);
-      if (result?.synced) {
-        toast.success(isPhone
-          ? `সময় ঠিক করা হয়েছে — ফোন থেকে ${toBanglaNumber(built.recipients.length)} জনে পাঠানো হবে।`
-          : `সময় ঠিক করা হয়েছে — ${toBanglaNumber(built.recipients.length)} জনে পাঠানো হবে।`);
-        setScheduleAt('');
-      } else toast.error('সময় ঠিক করা যায়নি।');
-    } catch {
-      toast.error('সময় ঠিক করা যায়নি।');
-    } finally {
-      setScheduling(false);
-    }
-  };
-
-  const handleSaveSettings = async () => {
-    setSavingSettings(true);
-    try {
-      const result = await saveSmsConfig(schoolId, settings);
-      if (result?.synced) toast.success('SMS সেটিংস সংরক্ষণ হয়েছে।');
-      else toast.error('সংরক্ষণ হয়নি।');
-    } catch {
-      toast.error('সংরক্ষণ হয়নি।');
-    } finally {
-      setSavingSettings(false);
-    }
-  };
-
-  const moveProvider = (index, direction) => {
-    const order = [...settings.providerOrder];
-    const next = index + direction;
-    if (next < 0 || next >= order.length) return;
-    [order[index], order[next]] = [order[next], order[index]];
-    setSettings((current) => ({ ...current, providerOrder: order }));
   };
 
   const handleTopUp = async () => {
@@ -442,6 +324,67 @@ export default function SmsPage() {
       else toast.error('যোগ হয়নি।');
     } catch {
       toast.error('যোগ হয়নি।');
+    }
+  };
+
+  // কেন্দ্রীয় Worker সেটআপ সংরক্ষণ (সুপার অ্যাডমিন) — শুধু workerUrl/sharedKey
+  // পাতা লেখা হয়, ব্যালেন্স/রেট ছোঁয়া হয় না।
+  const handleSaveWorkerSetup = async () => {
+    setSavingWorker(true);
+    try {
+      const result = await safeUpdate(dbPaths.smsCentral(), {
+        workerUrl: workerUrlInput.trim(),
+        sharedKey: sharedKeyInput.trim(),
+        updatedAt: new Date().toISOString(),
+      });
+      if (result?.synced) toast.success('কেন্দ্রীয় বান্ডেলের Worker সেটআপ সংরক্ষণ হয়েছে।');
+      else toast.error('সংরক্ষণ হয়নি।');
+    } catch {
+      toast.error('সংরক্ষণ হয়নি।');
+    } finally {
+      setSavingWorker(false);
+    }
+  };
+
+  // সংযোগ পরীক্ষা — ঘরে যা লেখা আছে সেটাই পরীক্ষা হয় (সংরক্ষণের আগেও চলে)।
+  const handleTestConnection = async () => {
+    setTestingConnection(true);
+    try {
+      const result = await testCentralConnection(workerUrlInput, sharedKeyInput);
+      setConnectionTest(result);
+    } finally {
+      setTestingConnection(false);
+    }
+  };
+
+  // নিজের নম্বরে টেস্ট SMS — আসল SMS, কেন্দ্রীয় ব্যালেন্স থেকে কাটবে।
+  const handleTestSend = async () => {
+    const to = normalizeSmsPhone(testNumber);
+    if (!to) { setTestResult({ ok: false, message: 'নম্বরটা ঠিক নয় — 01 দিয়ে শুরু ১১ সংখ্যার নম্বর দিন।' }); return; }
+    if (!centralSendReady(central)) { setTestResult({ ok: false, message: 'আগে ধাপ ১–৩ শেষ করুন (Worker URL + Shared Key সংরক্ষণ করুন)।' }); return; }
+    if (central.balance <= 0) { setTestResult({ ok: false, message: 'কেন্দ্রীয় ব্যালেন্স নেই — আগে ধাপ ৪-এ টপ-আপ করুন।' }); return; }
+    setTestSending(true);
+    try {
+      const result = await sendCentralSmsViaWorker({
+        schoolId,
+        recipients: [{ to, studentId: '', studentName: 'টেস্ট SMS', message: 'টেস্ট SMS — কেন্দ্রীয় বান্ডেল ঠিকমতো কাজ করছে।' }],
+        termId: '',
+        classId: '',
+        workerUrl: central.workerUrl,
+        sharedKey: central.sharedKey,
+        rate: centralRate,
+        sentByName: user?.name || '',
+      });
+      if (result.sent === 1) {
+        setTestSentOk(true);
+        setTestResult({ ok: true, message: 'টেস্ট SMS পাঠানো হয়েছে ✓ ফোনে এসেছে কি না দেখুন।' });
+      } else {
+        setTestResult({ ok: false, message: `টেস্ট SMS যায়নি — ${result.errorMessage || result.results?.[0]?.error || 'আবার চেষ্টা করুন।'}` });
+      }
+    } catch (error) {
+      setTestResult({ ok: false, message: `টেস্ট SMS যায়নি — ${error?.message || 'আবার চেষ্টা করুন।'}` });
+    } finally {
+      setTestSending(false);
     }
   };
 
@@ -475,34 +418,38 @@ export default function SmsPage() {
     else toast.error('হয়নি।');
   };
 
-  const isSuperAdmin = user?.role === 'super_admin';
+  const visibleTabs = [
+    { id: 'compose', label: 'পাঠান', icon: Send },
+    { id: 'history', label: 'ইতিহাস', icon: History },
+    ...(isSuperAdmin ? [
+      { id: 'templates', label: 'টেমপ্লেট', icon: LayoutTemplate },
+      { id: 'settings', label: 'সেটিংস', icon: Settings2 },
+    ] : []),
+  ];
+  const activeTab = visibleTabs.some((item) => item.id === tab) ? tab : 'compose';
 
   return (
     <div className="space-y-4">
       <Card>
         <CardHeader title="এসএমএস — অভিভাবককে রেজাল্ট পাঠান" subtitle={`${schoolName || 'বিদ্যালয়'} · ${viewYear || ''} শিক্ষাবর্ষ`} icon={MessageSquare} />
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <StatCard label="কেন্দ্রীয় বান্ডেল (বাকি)" value={`${toBanglaNumber(central.balance)} SMS`} hint={config.mode === 'central' ? 'এই বান্ডেল থেকেই কাটবে' : 'এখন নিজের নম্বর মোডে'} icon={MessageSquare} />
+        <div className={`mt-4 grid gap-3 ${isSuperAdmin ? 'sm:grid-cols-2' : 'sm:grid-cols-1'}`}>
+          {isSuperAdmin && (
+            <StatCard label="কেন্দ্রীয় বান্ডেল (বাকি)" value={`${toBanglaNumber(central.balance)} SMS`} hint="এই বান্ডেল থেকেই কাটবে" icon={MessageSquare} />
+          )}
           <StatCard label="এই মাসে পাঠানো" value={toBanglaNumber(usage.sent)} hint={`খরচ ৳${toBanglaNumber(usage.cost)} · ${toBanglaNumber(usage.failed)}টি ব্যর্থ`} icon={Send} />
-          <StatCard label="সময় ঠিক করা আছে" value={toBanglaNumber(queue.filter((job) => job?.status === 'scheduled').length)} hint="কিউতে অপেক্ষমাণ" icon={Clock} />
         </div>
       </Card>
 
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="SMS ট্যাব">
-        {[
-          { id: 'compose', label: 'পাঠান', icon: Send },
-          { id: 'history', label: 'ইতিহাস', icon: History },
-          { id: 'templates', label: 'টেমপ্লেট', icon: LayoutTemplate },
-          { id: 'settings', label: 'সেটিংস', icon: Settings2 },
-        ].map((item) => (
-          <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)}
-            className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-bold transition ${tab === item.id ? 'border-brand-700 bg-brand-700 text-white shadow-sm' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}`}>
+        {visibleTabs.map((item) => (
+          <button key={item.id} type="button" role="tab" aria-selected={activeTab === item.id} onClick={() => setTab(item.id)}
+            className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-bold transition ${activeTab === item.id ? 'border-brand-700 bg-brand-700 text-white shadow-sm' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}`}>
             <item.icon size={15} /> {item.label}
           </button>
         ))}
       </div>
 
-      {tab === 'compose' && (
+      {activeTab === 'compose' && (
         <Card>
           <div className="grid gap-3 sm:grid-cols-4">
             <label><span className="label-base">প্রান্তিক</span>
@@ -511,18 +458,18 @@ export default function SmsPage() {
               </select>
             </label>
             <label><span className="label-base">শ্রেণি</span>
-              <select className="input-base" value={classId} onChange={(e) => setClassId(e.target.value)}>
+              <select className="input-base" value={classId} onChange={(e) => handleClassChange(e.target.value)}>
                 {CLASS_LEVELS.map((level) => <option key={level.id} value={level.id}>{level.name}</option>)}
               </select>
             </label>
             <label><span className="label-base">শাখা</span>
-              <select className="input-base" value={sectionId} onChange={(e) => setSectionId(e.target.value)}>
+              <select className="input-base" value={sectionId} onChange={(e) => handleSectionChange(e.target.value)}>
                 <option value="">সব শাখা</option>
                 {sections.map((section) => <option key={section} value={section}>{section}</option>)}
               </select>
             </label>
             <label><span className="label-base">প্রাপক</span>
-              <select className="input-base" value={scope} onChange={(e) => setScope(e.target.value)}>
+              <select className="input-base" value={scope} onChange={(e) => handleScopeChange(e.target.value)}>
                 <option value="all">সবাই</option>
                 <option value="selected">বেছে বেছে</option>
                 <option value="custom">নম্বর লিখে</option>
@@ -536,18 +483,33 @@ export default function SmsPage() {
           </label>
 
           {scope === 'selected' && (
-            <div className="mt-4 max-h-64 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700">
-              {classStudents.length === 0 ? <p className="p-4 text-sm text-slate-500">এই শ্রেণিতে শিক্ষার্থী নেই।</p> : classStudents.map((student) => {
-                const phones = parentPhonesOf(student, false);
-                return (
-                  <label key={student.id} className="flex cursor-pointer items-center gap-3 border-b border-slate-100 px-4 py-2.5 text-sm last:border-0 dark:border-slate-800">
-                    <input type="checkbox" checked={selectedIds.includes(student.id)} onChange={() => toggleSelected(student.id)} className="h-4 w-4 accent-brand-700" />
-                    <span className="font-bold">{student.name}</span>
-                    <span className="text-slate-500">রোল {toBanglaNumber(student.roll ?? '—')}</span>
-                    <span className="ml-auto text-slate-500">{phones[0]?.to || 'নম্বর নেই'}</span>
-                  </label>
-                );
-              })}
+            <div className="mt-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                  মোট {toBanglaNumber(classStudents.length)} জনের মধ্যে {toBanglaNumber(selectedCount)} জন নির্বাচিত
+                </p>
+                <span className="ml-auto flex gap-3 text-xs font-bold">
+                  <button type="button" onClick={() => setSelectedIds(studentIdsOf(classStudents))} className="text-brand-700 underline dark:text-brand-300">
+                    সবাইকে নির্বাচন করুন
+                  </button>
+                  <button type="button" onClick={() => setSelectedIds([])} className="text-rose-600 underline dark:text-rose-300">
+                    সব বাদ দিন
+                  </button>
+                </span>
+              </div>
+              <div className="mt-2 max-h-64 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                {classStudents.length === 0 ? <p className="p-4 text-sm text-slate-500">এই শ্রেণিতে শিক্ষার্থী নেই।</p> : classStudents.map((student) => {
+                  const phones = parentPhonesOf(student, false);
+                  return (
+                    <label key={student.id} className="flex cursor-pointer items-center gap-3 border-b border-slate-100 px-4 py-2.5 text-sm last:border-0 dark:border-slate-800">
+                      <input type="checkbox" checked={selectedIds.includes(student.id)} onChange={() => toggleSelected(student.id)} className="h-4 w-4 accent-brand-700" />
+                      <span className="font-bold">{student.name}</span>
+                      <span className="text-slate-500">রোল {toBanglaNumber(student.roll ?? '—')}</span>
+                      <span className="ml-auto text-slate-500">{phones[0]?.to || 'নম্বর নেই'}</span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -591,77 +553,34 @@ export default function SmsPage() {
               <div className="mt-3 grid grid-cols-3 gap-2 text-center text-sm">
                 <div className="rounded-lg bg-slate-50 p-2 dark:bg-slate-800"><p className="text-xs text-slate-500">প্রাপক</p><p className="font-extrabold">{toBanglaNumber(built.recipients.length)} জন</p></div>
                 <div className="rounded-lg bg-slate-50 p-2 dark:bg-slate-800"><p className="text-xs text-slate-500">SMS ভাগ</p><p className="font-extrabold">{toBanglaNumber(previewSegments.segments)} ভাগ ({previewSegments.encoding === 'unicode' ? 'বাংলা' : 'ইংরেজি'})</p></div>
-                <div className="rounded-lg bg-slate-50 p-2 dark:bg-slate-800"><p className="text-xs text-slate-500">আনুমানিক খরচ</p><p className="font-extrabold">{isPhone ? 'ফোনের বান্ডেল থেকে কাটবে' : `৳${toBanglaNumber(totalCost)}`}</p>{isCentral && <p className="text-[11px] font-bold text-amber-700 dark:text-amber-300">কার্ড হলে চালু হবে — Blaze লাগবে</p>}</div>
+                <div className="rounded-lg bg-slate-50 p-2 dark:bg-slate-800"><p className="text-xs text-slate-500">আনুমানিক খরচ</p><p className="font-extrabold">{`৳${toBanglaNumber(totalCost)}`}</p></div>
               </div>
               {built.skipped.length > 0 && (
                 <p className="mt-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
                   {toBanglaNumber(built.skipped.length)} জন বাদ যাবে ({toBanglaNumber(built.skipped.filter((item) => item.reason === 'no-phone').length)} জনের নম্বর নেই, {toBanglaNumber(built.skipped.filter((item) => item.reason === 'no-marks').length)} জনের নম্বর (মার্কস) নেই)।
                 </p>
               )}
-              {!balanceOk && (
+              {!balanceOk && centralReady && (
                 <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
-                  কেন্দ্রীয় বান্ডেলে {toBanglaNumber(central.balance)} SMS আছে, দরকার {toBanglaNumber(totalSegments)} — ব্যালেন্স বাড়ান।
+                  {isSuperAdmin
+                    ? `কেন্দ্রীয় বান্ডেলে ${toBanglaNumber(central.balance)} SMS আছে, দরকার ${toBanglaNumber(totalSegments)} — ব্যালেন্স বাড়ান।`
+                    : `SMS ব্যালেন্স কম আছে — দরকার ${toBanglaNumber(totalSegments)} SMS। অ্যাডমিনের সাথে যোগাযোগ করুন।`}
                 </p>
               )}
-              <p className="mt-2 text-xs text-slate-500">
-                মোড: {config.mode === 'central' ? 'কেন্দ্রীয় বান্ডেল' : 'নিজের নম্বর'}
-                {isDirect && directReady
-                  ? ' · বাল্ক SMS — GreenWeb দিয়ে ব্রাউজার থেকে পাঠাবে (Cloud Function লাগবে না)'
-                  : isPhone
-                    ? ' · ফোনের SMS বান্ডেল দিয়ে পাঠাবে — ফোনে Termux চালু রাখতে হবে'
-                    : ' · কেন্দ্রীয় বান্ডেল দিয়ে পাঠাবে (এখনো চালু হয়নি — কার্ড/Blaze লাগবে)'}
-              </p>
-              <div className="mt-3">
-                <p className="label-base">পাঠানোর উপায়</p>
-                <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="পাঠানোর উপায়">
-                  <button type="button" role="radio" aria-checked={effectiveMethod === 'function'} onClick={() => pickSendPath('central')}
-                    className={`rounded-xl border px-3 py-2 text-left text-xs ${effectiveMethod === 'function' ? 'border-brand-700 bg-brand-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}`}>
-                    <span className="block font-extrabold">কেন্দ্রীয় বান্ডেল</span>
-                    <span className="block opacity-80">কার্ড হলে চালু হবে — Blaze লাগবে</span>
-                  </button>
-                  {directReady && (
-                    <button type="button" role="radio" aria-checked={effectiveMethod === 'direct'} onClick={() => pickSendPath('bulk')}
-                      className={`rounded-xl border px-3 py-2 text-left text-xs ${effectiveMethod === 'direct' ? 'border-brand-700 bg-brand-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}`}>
-                      <span className="block font-extrabold">নিজের স্কুল — বাল্ক SMS</span>
-                      <span className="block opacity-80">কার্ড/Blaze ছাড়া, GreenWeb টোকেন দিয়ে</span>
-                    </button>
-                  )}
-                  <button type="button" role="radio" aria-checked={effectiveMethod === 'phone'} onClick={() => pickSendPath('phone')}
-                    className={`rounded-xl border px-3 py-2 text-left text-xs ${effectiveMethod === 'phone' ? 'border-brand-700 bg-brand-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}`}>
-                    <span className="block font-extrabold">নিজের স্কুল — মোবাইল বান্ডেল</span>
-                    <span className="block opacity-80">ফোনে Termux চালু রাখতে হবে, ফোনের নিজের নম্বর থেকে যাবে</span>
-                  </button>
-                </div>
-                {effectiveMethod === 'function' && (
-                  <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs font-bold text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-                    কেন্দ্রীয় বান্ডেল এখনো চালু হয়নি — কার্ড/Blaze লাগবে। কার্ড হলে চালু হবে।
-                  </p>
-                )}
-                {config.sendPath === 'direct' && !directReady && (
-                  <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">বাল্ক SMS-এর জন্য সেটিংসে নিজের GreenWeb টোকেন দিন — এখন ফোনের বান্ডেল দিয়ে পাঠানো হবে।</p>
-                )}
-                {config.sendPath !== 'direct' && !directReady && config.mode === 'own' && (
-                  <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">বাল্ক SMS পাঠাতে সেটিংসে নিজের GreenWeb টোকেন দিন।</p>
-                )}
-                {effectiveMethod === 'phone' && (
-                  <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
-                    ফোনের স্ক্রিপ্ট এখনো নামাননি?{' '}
-                    <a href="/phone_gateway.py" download="phone_gateway.py" className="font-bold text-brand-700 underline dark:text-brand-300">
-                      phone_gateway.py ডাউনলোড করুন
-                    </a>
-                    {' '}— ফোনে Termux-এ চালাতে হবে (সেটআপের ধাপ স্ক্রিপ্ট ফাইলের ভেতরে লেখা আছে)।
-                  </p>
-                )}
-              </div>
+              {!centralReady && (
+                <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs font-bold text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                  {isSuperAdmin
+                    ? 'কেন্দ্রীয় বান্ডেল সেটআপ হয়নি — সেটিংসে Worker URL ও Shared Key দিন।'
+                    : 'SMS এখনো চালু হয়নি — অ্যাডমিনের সাথে যোগাযোগ করুন।'}
+                </p>
+              )}
             </div>
           </div>
 
           {confirmSummary ? (
             <div className="mt-4 rounded-xl border border-brand-300 bg-brand-50 p-4 dark:border-brand-700 dark:bg-brand-900/30">
               <p className="text-sm font-extrabold">
-                {confirmSummary.method === 'phone'
-                  ? `নিশ্চিত করুন — ${toBanglaNumber(confirmSummary.count)} জনে ফোনে পাঠানো হবে (ফোনের বান্ডেল থেকে কাটবে)।`
-                  : `নিশ্চিত করুন — ${toBanglaNumber(confirmSummary.count)} জনে ${toBanglaNumber(confirmSummary.segments)} SMS যাবে, খরচ আনুমানিক ৳${toBanglaNumber(confirmSummary.cost)}।`}
+                {`নিশ্চিত করুন — ${toBanglaNumber(confirmSummary.count)} জনে ${toBanglaNumber(confirmSummary.segments)} SMS যাবে, খরচ আনুমানিক ৳${toBanglaNumber(confirmSummary.cost)}।`}
               </p>
               <div className="mt-3 flex gap-2">
                 <button type="button" disabled={sending} onClick={confirmSend} className="btn-primary">{sending ? 'পাঠানো হচ্ছে…' : 'হ্যাঁ, পাঠান'}</button>
@@ -673,18 +592,9 @@ export default function SmsPage() {
             </div>
           ) : (
             <div className="mt-4 flex flex-wrap items-end gap-3">
-              <button type="button" disabled={sending || built.recipients.length === 0} onClick={handleSend} className="btn-primary">
+              <button type="button" disabled={sending || !centralReady || built.recipients.length === 0} onClick={handleSend} className="btn-primary">
                 <Send size={15} /> {sending ? 'পাঠানো হচ্ছে…' : 'এখনই পাঠান'}
               </button>
-              <label><span className="label-base">সময় ঠিক করে পাঠান</span>
-                <input type="datetime-local" className="input-base" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} />
-              </label>
-              <button type="button" disabled={scheduling || built.recipients.length === 0} onClick={handleSchedule} className="btn-secondary">
-                <Clock size={15} /> {scheduling ? 'রাখা হচ্ছে…' : 'সময় ঠিক করে রাখুন'}
-              </button>
-              {config.autoSendOnPublish && (
-                <Badge tone="brand">অটো-সেন্ড চালু আছে — ফলাফল পেজ থেকে এক ক্লিকে পাঠানো যাবে</Badge>
-              )}
             </div>
           )}
 
@@ -693,49 +603,18 @@ export default function SmsPage() {
               <p className="font-extrabold">শেষ পাঠানো: {toBanglaNumber(lastSummary.sent)} জন পেয়েছে, {toBanglaNumber(lastSummary.failed)} জন ব্যর্থ, খরচ ৳{toBanglaNumber(lastSummary.totalCost)}।</p>
             </div>
           )}
-
-          {phoneJobId && (
-            <div className="mt-4 rounded-xl border border-brand-300 bg-brand-50 p-4 dark:border-brand-700 dark:bg-brand-900/30">
-              <p className="text-sm font-extrabold">
-                {phoneJobTerminal ? 'ফোনে পাঠানো শেষ' : 'ফোনে পাঠানো হচ্ছে…'} — {toBanglaNumber(phoneSentCount)} / {toBanglaNumber(phoneTotalCount)} জন
-              </p>
-              <p className="mt-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                অবস্থা: {phoneJobStatusLabel}
-                {phoneJob?.sentAt ? ` · ${new Date(phoneJob.sentAt).toLocaleString('bn-BD')}` : ''}
-              </p>
-              <p className={`mt-1 text-xs font-bold ${phoneOnline ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}`}>
-                {phoneOnline
-                  ? `ফোন চালু আছে — শেষ দেখা ${new Date(phoneLastSeenMs).toLocaleString('bn-BD')}`
-                  : 'ফোন বন্ধ/অফলাইন — Termux চালু করুন'}
-              </p>
-            </div>
-          )}
-
-          {queue.filter((job) => job?.status === 'scheduled').length > 0 && (
-            <div className="mt-4">
-              <p className="label-base">সময় ঠিক করা আছে</p>
-              {queue.filter((job) => job?.status === 'scheduled').map((job) => (
-                <div key={job.id} className="mt-2 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 px-4 py-2.5 text-sm dark:border-slate-700">
-                  <span className="font-bold">{toBanglaNumber(job.recipients?.length ?? 0)} জনে</span>
-                  <span className="text-slate-500">{new Date(job.sendAt).toLocaleString('bn-BD')}</span>
-                  <span className="text-slate-500">{termNameOf(job.termId)} · {getClassName(job.classId)}</span>
-                  <button type="button" onClick={async () => { const r = await cancelSmsJob(schoolId, job.id); if (r?.synced) toast.success('বাতিল করা হয়েছে।'); }} className="ml-auto text-rose-600 font-bold">বাতিল</button>
-                </div>
-              ))}
-            </div>
-          )}
         </Card>
       )}
 
-      {tab === 'history' && (
+      {activeTab === 'history' && (
         <Card>
           <CardHeader title="পাঠানো SMS-এর ইতিহাস" subtitle="নতুন আগে — সর্বোচ্চ ২০০টা" />
           {history.length === 0 ? (
             <EmptyState icon={History} title="এখনো কোনো SMS পাঠানো হয়নি" message="পাঠান ট্যাব থেকে প্রথম SMS পাঠান।" />
           ) : (
             <div className="mt-4 overflow-x-auto">
-              <table className="table-base min-w-[760px]">
-                <thead><tr><th>সময়</th><th>শিক্ষার্থী</th><th>নম্বর</th><th>প্রান্তিক</th><th>প্রোভাইডার</th><th>অবস্থা</th><th>খরচ</th></tr></thead>
+              <table className={`table-base ${isSuperAdmin ? 'min-w-[760px]' : 'min-w-[640px]'}`}>
+                <thead><tr><th>সময়</th><th>শিক্ষার্থী</th><th>নম্বর</th><th>প্রান্তিক</th>{isSuperAdmin && <th>প্রোভাইডার</th>}<th>অবস্থা</th><th>খরচ</th></tr></thead>
                 <tbody>
                   {history.map((row) => (
                     <tr key={row.id}>
@@ -743,8 +622,8 @@ export default function SmsPage() {
                       <td className="font-bold">{row.studentName || '—'}</td>
                       <td>{row.to}</td>
                       <td>{termNameOf(row.termId)}</td>
-                      <td>{PROVIDER_LABELS[row.provider] || row.provider || '—'}</td>
-                      <td>{row.status === 'sent' ? <Badge tone="green">পাঠানো হয়েছে</Badge> : <Badge tone="red">ব্যর্থ{row.error ? ` — ${row.error}` : ''}</Badge>}</td>
+                      {isSuperAdmin && <td>{PROVIDER_LABELS[row.provider] || row.provider || '—'}</td>}
+                      <td>{row.status === 'sent' ? <Badge tone="green">পাঠানো হয়েছে</Badge> : <Badge tone="red">ব্যর্থ{isSuperAdmin && row.error ? ` — ${row.error}` : ''}</Badge>}</td>
                       <td>৳{toBanglaNumber(row.cost)} ({toBanglaNumber(row.segments)} ভাগ)</td>
                     </tr>
                   ))}
@@ -755,7 +634,7 @@ export default function SmsPage() {
         </Card>
       )}
 
-      {tab === 'templates' && (
+      {activeTab === 'templates' && (
         <Card>
           <CardHeader title="SMS টেমপ্লেট" subtitle="স্কুলের নিজের টেমপ্লেট — {নাম} জায়গায় আসল মান বসে" action={
             <button type="button" className="btn-primary" onClick={() => startEditTemplate(null)}><Plus size={15} /> নতুন টেমপ্লেট</button>
@@ -809,102 +688,77 @@ export default function SmsPage() {
         </Card>
       )}
 
-      {tab === 'settings' && (
+      {activeTab === 'settings' && (
         <Card>
-          <CardHeader title="SMS সেটিংস" subtitle="কোন ভাবে পাঠাবে, কোন প্রোভাইডার আগে চেষ্টা করবে" />
-          <div className="mt-4 space-y-5">
-            <div>
-              <p className="label-base">পাঠানোর ভাব</p>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => setSettings((c) => ({ ...c, mode: 'central', sendPath: 'function' }))}
-                  className={`rounded-xl border px-4 py-2.5 text-sm font-bold ${settings.mode === 'central' ? 'border-brand-700 bg-brand-700 text-white' : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}`}>
-                  কেন্দ্রীয় বান্ডেল (এক জায়গা থেকে কাটবে)
-                </button>
-                <button type="button" onClick={() => setSettings((c) => ({ ...c, mode: 'own', sendPath: (c.sendPath === 'direct' || c.sendPath === 'phone') ? c.sendPath : 'direct' }))}
-                  className={`rounded-xl border px-4 py-2.5 text-sm font-bold ${settings.mode === 'own' ? 'border-brand-700 bg-brand-700 text-white' : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}`}>
-                  নিজের নম্বর / নিজের অ্যাকাউন্ট
-                </button>
-              </div>
-              {settings.mode === 'central' && (
-                <p className="mt-2 text-xs text-slate-500">কেন্দ্রীয় বান্ডেলের ব্যালেন্স: {toBanglaNumber(central.balance)} SMS বাকি। চাবি সার্ভারে থাকে — ব্রাউজারে নয়।</p>
-              )}
-              {settings.mode === 'own' && (
-                <p className="mt-2 text-xs text-slate-500">বর্তমানে: {settings.sendPath === 'phone' ? 'মোবাইল বান্ডেল' : 'বাল্ক SMS'}</p>
-              )}
-            </div>
-
-            <div>
-              <p className="label-base">প্রোভাইডারের ক্রম (উপরে যেটা, আগে সেটা চেষ্টা করবে — না চললে পরেরটা)</p>
-              {settings.providerOrder.map((providerId, index) => (
-                <div key={providerId} className="mt-2 flex items-center gap-3 rounded-xl border border-slate-200 px-4 py-2.5 dark:border-slate-700">
-                  <span className="font-extrabold">{PROVIDER_LABELS[providerId] || providerId}</span>
-                  {!PROVIDER_VERIFIED[providerId] && <Badge tone="amber">যাচাই হয়নি</Badge>}
-                  <span className="text-xs text-slate-500">৳{toBanglaNumber(DEFAULT_RATES[providerId] ?? 0.30)}/SMS থেকে</span>
-                  <span className="ml-auto flex gap-1">
-                    <button type="button" aria-label="উপরে" disabled={index === 0} onClick={() => moveProvider(index, -1)} className="rounded-lg border border-slate-200 p-1.5 disabled:opacity-40 dark:border-slate-700"><ChevronUp size={15} /></button>
-                    <button type="button" aria-label="নিচে" disabled={index === settings.providerOrder.length - 1} onClick={() => moveProvider(index, 1)} className="rounded-lg border border-slate-200 p-1.5 disabled:opacity-40 dark:border-slate-700"><ChevronDown size={15} /></button>
-                  </span>
+          <CardHeader title="SMS সেটিংস" subtitle="কেন্দ্রীয় বাল্ক SMS সেটআপ" />
+          <div className="mt-4">
+            <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+                <p className="font-extrabold">কেন্দ্রীয় বান্ডেল সেটআপ (সুপার অ্যাডমিন)</p>
+                <p className="mt-1 text-xs text-slate-500">Cloudflare Worker-এর ঠিকানা ও Shared Key দিন — সব স্কুল এই এক প্যাকেজ থেকে পাঠাবে, স্কুলের কোনো সেটআপ লাগবে না। BulkSMSBD API Key এখানে নয় — শুধু Cloudflare Worker-এর Secret-এ থাকবে।</p>
+                <div className="mt-4">
+                  <p className="text-sm font-extrabold text-slate-700 dark:text-slate-200">সেটআপের ধাপ (একটা একটা করে শেষ করুন)</p>
+                  <div className="mt-2 space-y-1.5">
+                    {centralSetupSteps(central, { connectionStatus: connectionTest?.status || '', testSent: testSentOk }).map((step, index) => (
+                      <p key={step.id} className="text-sm text-slate-700 dark:text-slate-200">
+                        <span className={step.done ? 'font-extrabold text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}>{step.done ? '✓' : '○'}</span>
+                        {' '}{['১', '২', '৩', '৪', '৫'][index]}.{' '}
+                        {index === 0 && <>Cloudflare-এ Worker বানান — <a href="https://dash.cloudflare.com" target="_blank" rel="noreferrer" className="font-bold text-brand-700 underline dark:text-brand-300">dash.cloudflare.com</a></>}
+                        {index === 1 && <>Worker-এ ৩টা Secret বসান: BULKSMSBD_API_KEY, BULKSMSBD_SENDER_ID, SHARED_KEY — আর BulkSMSBD প্যানেলে IP Whitelisting বন্ধ করুন।{!step.done && ' (নিচে "সংযোগ পরীক্ষা করুন" চাপলে বোঝা যাবে)'}</>}
+                        {index === 2 && 'এখানে Worker URL + Shared Key দিন (নিচের ঘরে লিখে সংরক্ষণ করুন)'}
+                        {index === 3 && 'কেন্দ্রীয় ব্যালেন্স টপ-আপ করুন'}
+                        {index === 4 && 'নিজের নম্বরে টেস্ট SMS পাঠান (নিচের বাক্সে)'}
+                      </p>
+                    ))}
+                  </div>
                 </div>
-              ))}
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label><span className="label-base">Sender ID (মাস্কিং — স্কুলের নাম, সর্বোচ্চ ১১ অক্ষর)</span>
-                <input className="input-base" value={settings.senderId} onChange={(e) => setSettings((c) => ({ ...c, senderId: e.target.value }))} placeholder="যেমন: ALIMPARA" maxLength={11} />
-              </label>
-              <label className="flex items-end gap-2 pb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
-                <input type="checkbox" checked={settings.masking} onChange={(e) => setSettings((c) => ({ ...c, masking: e.target.checked }))} className="h-4 w-4 accent-brand-700" />
-                মাস্কিং (নামের Sender ID) ব্যবহার করুন — খরচ বেশি, BTRC অনুমোদন লাগে
-              </label>
-            </div>
-
-            {settings.mode === 'own' && (
-              <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
-                <p className="font-extrabold">নিজের প্রোভাইডার অ্যাকাউন্ট (শুধু এই স্কুলের অ্যাডমিন দেখতে পারে)</p>
-                <p className="mt-1 text-xs text-slate-500">চাবি ডাটাবেজে সংরক্ষণ হয়। Cloud Function দিয়ে পাঠালে চাবি ব্রাউজারে আসে না; "সরাসরি পাঠান" চালু থাকলে GreenWeb টোকেন ব্রাউজার থেকে পাঠায় (কার্ড/Blaze ছাড়াই চলে)।</p>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <label><span className="label-base">SMSGAT API Key</span>
-                    <input type="password" className="input-base" value={settings.ownCredentials?.smsgat?.apiKey || ''} onChange={(e) => setSettings((c) => ({ ...c, ownCredentials: { ...c.ownCredentials, smsgat: { ...c.ownCredentials?.smsgat, apiKey: e.target.value } } }))} placeholder="SMSGAT কী" />
+                  <label><span className="label-base">Worker URL</span>
+                    <input className="input-base" value={workerUrlInput} onChange={(e) => setWorkerUrlInput(e.target.value)} placeholder="https://primary-result-sms.….workers.dev" />
+                    <span className="mt-1 block text-xs text-slate-500">Cloudflare Worker-এর ঠিকানা — Deploy-এর পর ড্যাশবোর্ডে পাবেন।</span>
                   </label>
-                  <label><span className="label-base">GreenWeb Token</span>
-                    <input type="password" className="input-base" value={settings.ownCredentials?.greenweb?.token || ''} onChange={(e) => setSettings((c) => ({ ...c, ownCredentials: { ...c.ownCredentials, greenweb: { ...c.ownCredentials?.greenweb, token: e.target.value } } }))} placeholder="GreenWeb টোকেন" />
-                  </label>
-                  <label><span className="label-base">Qolek API Key</span>
-                    <input type="password" className="input-base" value={settings.ownCredentials?.qolek?.apiKey || ''} onChange={(e) => setSettings((c) => ({ ...c, ownCredentials: { ...c.ownCredentials, qolek: { ...c.ownCredentials?.qolek, apiKey: e.target.value } } }))} placeholder="Qolek কী" />
-                  </label>
-                  <label><span className="label-base">Qolek API URL (পোর্টাল থেকে নিন)</span>
-                    <input className="input-base" value={settings.ownCredentials?.qolek?.apiUrl || ''} onChange={(e) => setSettings((c) => ({ ...c, ownCredentials: { ...c.ownCredentials, qolek: { ...c.ownCredentials?.qolek, apiUrl: e.target.value } } }))} placeholder="https://…" />
-                  </label>
-                  <label><span className="label-base">SMS Extreme API Key</span>
-                    <input type="password" className="input-base" value={settings.ownCredentials?.smsextreme?.apiKey || ''} onChange={(e) => setSettings((c) => ({ ...c, ownCredentials: { ...c.ownCredentials, smsextreme: { ...c.ownCredentials?.smsextreme, apiKey: e.target.value } } }))} placeholder="SMS Extreme কী" />
-                  </label>
-                  <label><span className="label-base">SMS Extreme API URL (পোর্টাল থেকে নিন)</span>
-                    <input className="input-base" value={settings.ownCredentials?.smsextreme?.apiUrl || ''} onChange={(e) => setSettings((c) => ({ ...c, ownCredentials: { ...c.ownCredentials, smsextreme: { ...c.ownCredentials?.smsextreme, apiUrl: e.target.value } } }))} placeholder="https://…" />
+                  <label><span className="label-base">Shared Key</span>
+                    <input type="password" className="input-base" value={sharedKeyInput} onChange={(e) => setSharedKeyInput(e.target.value)} placeholder="Worker-এর Shared Key" />
+                    <span className="mt-1 block text-xs text-slate-500">Worker-এর SHARED_KEY Secret-এ যেটা দিয়েছেন, হুবহু সেটাই এখানে দিন।</span>
                   </label>
                 </div>
-                <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Qolek ও SMS Extreme-এর API ঠিকানা প্রকাশ্যে পাওয়া যায়নি — পোর্টাল থেকে API ডক দেখে URL বসান। URL না থাকলে ওই প্রোভাইডার চেষ্টা করা হবে না, পরেরটা চলবে।</p>
-              </div>
-            )}
-
-            <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
-              <input type="checkbox" checked={settings.autoSendOnPublish} onChange={(e) => setSettings((c) => ({ ...c, autoSendOnPublish: e.target.checked }))} className="h-4 w-4 accent-brand-700" />
-              অটো-সেন্ড চালু — ফলাফল পেজ থেকে এক ক্লিকে এই প্রান্তিকের রেজাল্ট SMS পাঠানো যাবে
-            </label>
-
-            {isSuperAdmin && (
-              <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
-                <p className="font-extrabold">কেন্দ্রীয় বান্ডেলে SMS যোগ করুন (সুপার অ্যাডমিন)</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" disabled={savingWorker} onClick={handleSaveWorkerSetup} className="btn-primary">
+                    {savingWorker ? 'সংরক্ষণ হচ্ছে…' : 'Worker সেটআপ সংরক্ষণ করুন'}
+                  </button>
+                  <button type="button" disabled={testingConnection} onClick={handleTestConnection} className="btn-secondary">
+                    {testingConnection ? 'পরীক্ষা হচ্ছে…' : 'সংযোগ পরীক্ষা করুন'}
+                  </button>
+                </div>
+                {connectionTest && (
+                  <p className={`mt-2 text-sm font-semibold ${connectionTest.status === 'ok' ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                    {connectionTest.message}
+                    {connectionTest.status === 'ok' && (workerUrlInput.trim() !== (central.workerUrl || '') || sharedKeyInput.trim() !== (central.sharedKey || ''))
+                      ? ' মনে রাখবেন: "Worker সেটআপ সংরক্ষণ করুন" চাপলেই ধাপ ৩ শেষ হবে।'
+                      : ''}
+                  </p>
+                )}
+                <p className="mt-4 font-extrabold">কেন্দ্রীয় বান্ডেলে SMS যোগ করুন</p>
                 <p className="mt-1 text-xs text-slate-500">বর্তমান ব্যালেন্স: {toBanglaNumber(central.balance)} SMS। গেটওয়ে থেকে কিনে এখানে যোগ করুন।</p>
                 <div className="mt-3 flex gap-2">
                   <input type="number" min="1" className="input-base w-40" value={topUpAmount} onChange={(e) => setTopUpAmount(e.target.value)} placeholder="কত SMS" />
                   <button type="button" className="btn-primary" onClick={handleTopUp}>যোগ করুন</button>
                 </div>
+                <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-700">
+                  <p className="font-extrabold">নিজের নম্বরে টেস্ট SMS</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <input className="input-base w-52" value={testNumber} onChange={(e) => setTestNumber(e.target.value)} placeholder="যেমন: 01712345678" />
+                    <button type="button" disabled={testSending} onClick={handleTestSend} className="btn-secondary">
+                      {testSending ? 'পাঠানো হচ্ছে…' : 'টেস্ট SMS পাঠান'}
+                    </button>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">এটা আসল SMS — কেন্দ্রীয় ব্যালেন্স থেকে ১ SMS কাটবে।</p>
+                  {testResult && (
+                    <p className={`mt-2 text-sm font-semibold ${testResult.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}`}>
+                      {testResult.message}
+                    </p>
+                  )}
+                </div>
               </div>
-            )}
-
-            <button type="button" disabled={savingSettings} onClick={handleSaveSettings} className="btn-primary">
-              {savingSettings ? 'সংরক্ষণ হচ্ছে…' : 'সেটিংস সংরক্ষণ করুন'}
-            </button>
           </div>
         </Card>
       )}

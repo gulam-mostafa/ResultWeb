@@ -1,7 +1,10 @@
 /**
  * smsService — রেজাল্ট SMS-এর ক্লায়েন্ট পাশ।
  *
- * পাঠানো হয় Cloud Function (`sendSms`) দিয়ে — গেটওয়ের চাবি ব্রাউজারে থাকে না।
+ * কেন্দ্রীয় বান্ডেল পাঠানো হয় Cloudflare Worker দিয়ে (BulkSMSBD-এর চাবি
+ * শুধু Worker-এর Secret-এ থাকে — ব্রাউজারে/Firebase-এ নয়, Blaze লাগে না);
+ * নিজের বাল্ক SMS সরাসরি GreenWeb দিয়ে, মোবাইল বান্ডেল ফোনের Termux দিয়ে।
+ * পুরোনো Cloud Function (`sendSms`) পথও রাখা আছে (ভবিষ্যতে Blaze হলে)।
  * এই ফাইল শুধু: নম্বর ঠিক করা, SMS-এর ভাগ (segment) গোনা, খরচের হিসাব,
  * টেমপ্লেটে রেজাল্ট বসানো, আর RTDB-তে কনফিগ/টেমপ্লেট/ইতিহাস/কিউ পড়া-লেখা।
  *
@@ -124,6 +127,21 @@ export function buildRecipients({
     }
   }
   return { recipients, skipped };
+}
+
+/** শিক্ষার্থী তালিকার সব ID — "বেছে বেছে" অপশনে সবাইকে আগে থেকে নির্বাচন করতে। */
+export function studentIdsOf(students = []) {
+  return [...new Set((Array.isArray(students) ? students : [])
+    .map((student) => student?.id)
+    .filter((id) => id !== null && id !== undefined && id !== ''))];
+}
+
+/** একজন শিক্ষার্থীর নির্বাচন টিক/আনটিক করা (আগের তালিকা বদলায় না)। */
+export function toggleSelectedStudentId(selectedIds = [], studentId) {
+  const current = Array.isArray(selectedIds) ? selectedIds : [];
+  return current.includes(studentId)
+    ? current.filter((id) => id !== studentId)
+    : [...current, studentId];
 }
 
 /** Cloud Function `sendSms` ডাকা — এখনই পাঠানো। */
@@ -256,6 +274,185 @@ export async function sendDirectSms({ schoolId, recipients = [], termId, classId
   return { sent, failed, totalCost: Math.round(totalCost * 100) / 100, results };
 }
 
+/* ---------------- কেন্দ্রীয় বান্ডেল (Cloudflare Worker → BulkSMSBD) ----------------
+ * এক প্যাকেজ থেকে সব স্কুল পাঠায় — স্কুলের কোনো সেটআপ লাগে না। BulkSMSBD-এর
+ * API Key শুধু Worker-এর Secret-এ; অ্যাপ শুধু Worker URL + Shared Key জানে
+ * (smsCentral নোডে, সুপার অ্যাডমিন দেন)। Blaze/কার্ড লাগে না। */
+
+const CENTRAL_BATCH_SIZE = 50;
+
+/** কেন্দ্রীয় বান্ডেল পাঠানোর জন্য প্রস্তুত কি না — Worker URL + Shared Key দুটোই লাগে। */
+export function centralSendReady(central) {
+  const record = asRecord(central);
+  return String(record.workerUrl ?? '').trim() !== '' && String(record.sharedKey ?? '').trim() !== '';
+}
+
+/**
+ * কেন্দ্রীয় সেটআপ যাচাই — কোনো SMS না পাঠিয়ে Worker-কে খালি প্রাপক তালিকা
+ * পাঠানো হয়। Worker আগে Secret, তারপর Shared Key, তারপর প্রাপক দেখে —
+ * তাই জবাবের HTTP কোড থেকেই বোঝা যায় কোন ধাপ বাকি: 500 = Secret বসেনি,
+ * 401 = Shared Key মিলছে না, 400 = সব ঠিক (শুধু প্রাপক খালি বলে বাতিল)।
+ * কখনো throw করে না — সবসময় { status, message } ফেরত দেয়।
+ */
+export async function testCentralConnection(workerUrl, sharedKey) {
+  const url = String(workerUrl ?? '').trim();
+  if (!url) return { status: 'no-url', message: 'আগে Worker URL দিন — ধাপ ৩।' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Shared-Key': String(sharedKey ?? '').trim() },
+      body: JSON.stringify({ recipients: [] }),
+      signal: controller.signal,
+    });
+    if (res.status === 500) {
+      return { status: 'not-configured', message: 'Worker বানানো হয়েছে, কিন্তু Secret বসানো হয়নি — ধাপ ২ শেষ করুন।' };
+    }
+    if (res.status === 401) {
+      return { status: 'bad-key', message: 'Shared Key মিলছে না — Cloudflare-এর SHARED_KEY আর এখানকার Shared Key এক হতে হবে।' };
+    }
+    if (res.status === 400) {
+      return { status: 'ok', message: 'সব ঠিক আছে — Worker + Secret + Shared Key ঠিকমতো বসানো হয়েছে ✓' };
+    }
+    return { status: 'unknown', message: `Worker থেকে অচেনা জবাব এসেছে (HTTP ${res.status}) — URL ঠিক আছে কি না দেখুন।` };
+  } catch {
+    return { status: 'unreachable', message: 'Worker-এ পৌঁছানো যাচ্ছে না — URL ঠিক আছে কি না দেখুন।' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * কেন্দ্রীয় সেটআপের ৫ ধাপের অবস্থা — সেটিংস পেজের চেকলিস্টের জন্য।
+ * `connectionStatus` হলো testCentralConnection-এর status ('ok' হলে Secret
+ * বসানো নিশ্চিত), `testSent` true হলে টেস্ট SMS পাঠানো হয়ে গেছে।
+ */
+export function centralSetupSteps(central, { connectionStatus = '', testSent = false } = {}) {
+  const record = asRecord(central);
+  const hasUrl = String(record.workerUrl ?? '').trim() !== '';
+  const hasKey = String(record.sharedKey ?? '').trim() !== '';
+  return [
+    { id: 'worker', done: hasUrl },
+    { id: 'secrets', done: connectionStatus === 'ok' },
+    { id: 'urlKey', done: hasUrl && hasKey },
+    { id: 'balance', done: Number(record.balance) > 0 },
+    { id: 'test', done: testSent === true },
+  ];
+}
+
+/**
+ * Worker দিয়ে কেন্দ্রীয় SMS পাঠানো — ৫০ জনের ব্যাচে POST, জবাবের আকার
+ * `sendDirectSms`-এর মতোই (+ errorMessage)। প্রতিটার ইতিহাস (provider
+ * 'central'), মাসের ব্যবহার, আর পাঠানো ভাগ অনুযায়ী কেন্দ্রীয় ব্যালেন্স
+ * থেকে কাটা হয় (শুধু সত্যিই পাঠানো ভাগের জন্য)।
+ * 401/429/500 এলে পরের ব্যাচ আর পাঠানো হয় না; 400/502/নেটওয়ার্ক ভুলে
+ * শুধু ওই ব্যাচ ব্যর্থ হয়, পরের ব্যাচ চলে।
+ */
+export async function sendCentralSmsViaWorker({ schoolId, recipients = [], termId, classId, workerUrl, sharedKey, rate, sentByName, onProgress }) {
+  const list = Array.isArray(recipients) ? recipients : [];
+  const ratePerSegment = Number(rate) || 0;
+  const round2 = (value) => Math.round(value * 100) / 100;
+  const outcomes = new Array(list.length).fill(null);
+  let errorMessage = '';
+  let stopError = '';
+  let processed = 0;
+
+  for (let start = 0; start < list.length; start += CENTRAL_BATCH_SIZE) {
+    const batch = list.slice(start, start + CENTRAL_BATCH_SIZE);
+    if (stopError) {
+      // আগের ব্যাচে থামার মতো ভুল (401/429/500) — বাকিরা আর পাঠানো হবে না।
+      batch.forEach((item, offset) => { outcomes[start + offset] = { ok: false, error: stopError }; });
+    } else {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 90000);
+      try {
+        const res = await fetch(String(workerUrl ?? '').trim(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Shared-Key': String(sharedKey ?? '').trim() },
+          body: JSON.stringify({ recipients: batch.map((item) => ({ to: item.to, message: item.message })) }),
+          signal: controller.signal,
+        });
+        let data = null;
+        try {
+          const text = typeof res.text === 'function' ? await res.text() : '';
+          data = text ? JSON.parse(text) : null;
+        } catch { data = null; }
+        if (res.status === 200 && Array.isArray(data?.results)) {
+          batch.forEach((item, offset) => {
+            const row = asRecord(data.results[offset]);
+            const ok = row.ok === true;
+            const error = ok ? '' : String(row.error || 'পাঠানো যায়নি।');
+            if (!ok && !errorMessage) errorMessage = error;
+            outcomes[start + offset] = { ok, error };
+          });
+        } else {
+          const message = String(data?.message || '').trim()
+            || (res.status === 401 ? 'কেন্দ্রীয় বান্ডেলের Shared Key মিলছে না — সুপার অ্যাডমিনকে জানান।'
+              : res.status === 429 ? 'আজকের কেন্দ্রীয় SMS-এর সীমা শেষ — কাল আবার চেষ্টা করুন।'
+                : res.status === 500 ? 'কেন্দ্রীয় বান্ডেল সেটআপ হয়নি — সুপার অ্যাডমিনকে জানান।'
+                  : 'কেন্দ্রীয় বান্ডেল দিয়ে পাঠানো যায়নি — আবার চেষ্টা করুন।');
+          if (!errorMessage) errorMessage = message;
+          batch.forEach((item, offset) => { outcomes[start + offset] = { ok: false, error: message }; });
+          if ([401, 429, 500].includes(res.status)) stopError = message;
+        }
+      } catch (error) {
+        const message = error?.name === 'AbortError'
+          ? 'কেন্দ্রীয় সার্ভার জবাব দিতে দেরি করছে — আবার চেষ্টা করুন।'
+          : 'কেন্দ্রীয় সার্ভারে পৌঁছানো যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন।';
+        if (!errorMessage) errorMessage = message;
+        batch.forEach((item, offset) => { outcomes[start + offset] = { ok: false, error: message }; });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    processed += batch.length;
+    if (typeof onProgress === 'function') { try { onProgress(processed, list.length); } catch { /* অগ্রগতি না দেখাতে পারলে থামবে না */ } }
+  }
+
+  const results = [];
+  let sent = 0, failed = 0, totalCost = 0, sentSegments = 0;
+  const stamp = Date.now().toString(36);
+  for (let index = 0; index < list.length; index += 1) {
+    const item = list[index];
+    const outcome = outcomes[index] || { ok: false, error: 'পাঠানো যায়নি।' };
+    const segments = countSegments(item.message).segments;
+    const cost = outcome.ok ? round2(segments * ratePerSegment) : 0;
+    if (outcome.ok) { sent += 1; totalCost += cost; sentSegments += segments; }
+    else { failed += 1; }
+    const row = cleanForCloud({
+      to: item.to, studentId: item.studentId ?? '', studentName: item.studentName ?? '',
+      message: item.message, termId: termId || '', classId: classId || '',
+      provider: 'central', status: outcome.ok ? 'sent' : 'failed',
+      segments, cost,
+      sentAt: new Date().toISOString(), sentBy: { name: sentByName || '' },
+      error: outcome.ok ? '' : String(outcome.error || ''),
+    });
+    await safeWrite(dbPaths.smsHistoryEntry(schoolId, `sms-${stamp}-${index}`), row);
+    results.push({
+      to: item.to, studentId: item.studentId ?? '', ok: outcome.ok,
+      error: outcome.ok ? '' : String(outcome.error || ''), segments, cost,
+    });
+  }
+  // মাসের ব্যবহার — আগেরটা পড়ে তার উপর যোগ করা (sendDirectSms-এর মতোই)।
+  const month = monthKeyOf(new Date());
+  const prev = asRecord(await safeRead(dbPaths.smsUsageMonth(schoolId, month), null));
+  await safeUpdate(dbPaths.smsUsageMonth(schoolId, month), cleanForCloud({
+    sent: (Number(prev.sent) || 0) + sent,
+    failed: (Number(prev.failed) || 0) + failed,
+    segments: (Number(prev.segments) || 0) + sentSegments,
+    cost: round2((Number(prev.cost) || 0) + totalCost),
+  }));
+  // কেন্দ্রীয় ব্যালেন্স থেকে শুধু সত্যিই পাঠানো ভাগ কাটা — নতুন করে পড়ে
+  // শুধু balance পাতাটা লেখা হয় (workerUrl/sharedKey ছোঁয়া হয় না)।
+  if (sentSegments > 0) {
+    const node = asRecord(await safeRead(dbPaths.smsCentral(), null));
+    const balance = Number(node.balance) || 0;
+    await safeWrite(dbPaths.smsCentralBalance(), Math.max(0, balance - sentSegments));
+  }
+  return { sent, failed, totalCost: round2(totalCost), results, errorMessage };
+}
+
 /* ---------------- RTDB — কনফিগ / টেমপ্লেট / ইতিহাস / কিউ ---------------- */
 
 const asRecord = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
@@ -267,12 +464,16 @@ export function normalizeSmsConfig(node) {
   const mode = record.mode === 'own' ? 'own' : 'central';
   return {
     mode,
-    // পাঠানোর পথ — সংরক্ষিত মান বৈধ হলে সেটাই; নইলে সংরক্ষিত মোড থেকে:
-    // 'central' → 'function', 'own'/কিছু না থাকলে → 'direct' (কিছু না থাকলে
-    // কেন্দ্রীয় কখনো ডিফল্ট নয় — পেজে direct না চললে phone-এ পড়ে)।
-    sendPath: ['function', 'direct', 'phone'].includes(record.sendPath)
-      ? record.sendPath
-      : (record.mode === 'central' ? 'function' : 'direct'),
+    // পাঠানোর পথ — সংরক্ষিত মান বৈধ হলে সেটাই; পুরোনো 'function' (Cloud
+    // Function যুগের কেন্দ্রীয়) এখন 'worker' (Cloudflare Worker কেন্দ্রীয়);
+    // নইলে সংরক্ষিত মোড থেকে: 'central' → 'worker', 'own'/কিছু না থাকলে →
+    // 'direct' (কিছু না থাকলে কেন্দ্রীয় কখনো ডিফল্ট নয় — পেজে direct না
+    // চললে phone-এ পড়ে)।
+    sendPath: record.sendPath === 'function'
+      ? 'worker'
+      : ['worker', 'direct', 'phone'].includes(record.sendPath)
+        ? record.sendPath
+        : (record.mode === 'central' ? 'worker' : 'direct'),
     providerOrder: Array.isArray(record.providerOrder) && record.providerOrder.length > 0
       ? record.providerOrder.filter((id) => typeof id === 'string')
       : ['greenweb', 'smsgat', 'qolek', 'smsextreme'],
@@ -350,9 +551,13 @@ export function subscribeSmsCentral(callback) {
       senderId: String(record.senderId ?? '').trim(),
       masking: record.masking === true,
       rates: asRecord(record.rates),
+      // Cloudflare Worker-এর ঠিকানা + ভাগ করা চাবি (সুপার অ্যাডমিন সেটিংসে
+      // দেন)। BulkSMSBD-এর আসল API Key এখানে নয় — শুধু Worker Secret-এ।
+      workerUrl: String(record.workerUrl ?? '').trim(),
+      sharedKey: String(record.sharedKey ?? '').trim(),
       updatedAt: String(record.updatedAt ?? ''),
     });
-  }, { balance: 0, senderId: '', masking: false, rates: {}, updatedAt: '' });
+  }, { balance: 0, senderId: '', masking: false, rates: {}, workerUrl: '', sharedKey: '', updatedAt: '' });
 }
 
 /** এক বিদ্যালয়ের পাঠানো SMS-এর ইতিহাস — নতুন আগে, সর্বোচ্চ ২০০টা। */
