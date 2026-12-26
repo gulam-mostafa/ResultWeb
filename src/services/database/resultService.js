@@ -937,11 +937,15 @@ export async function getStudentCrossYearHistory(schoolId, studentMasterId) {
   const empty = { studentMasterId: studentMasterId ?? '', studentMaster: null, years: [] };
   if (!schoolId || !studentMasterId) return empty;
 
-  const [studentMaster, sessionIndex, yearNodes] = await Promise.all([
+  const [studentMaster, legacyIndex, primaryIndex, yearNodes] = await Promise.all([
     safeRead(dbPaths.studentMasterEntry(schoolId, studentMasterId), null),
     safeRead(dbPaths.sessions(schoolId), {}),
+    dbPaths.sessionsIndex(schoolId)
+      ? safeRead(dbPaths.sessionsIndex(schoolId), {})
+      : Promise.resolve({}),
     safeRead(sessionsRoot(schoolId), {}),
   ]);
+  const sessionIndex = { ...asRecord(legacyIndex), ...asRecord(primaryIndex) };
 
   const years = [...new Set([
     ...Object.keys(asRecord(sessionIndex)),

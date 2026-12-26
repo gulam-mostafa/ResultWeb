@@ -69,14 +69,14 @@ export default function App() {
       <Route path="/attendance" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><AttendancePage /></ProtectedRoute>} />
       <Route path="/documents" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><DocumentsPage /></ProtectedRoute>} />
       <Route path="/suggestions/manage" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><SuggestionsPage manage /></ProtectedRoute>} />
-      <Route path="/admin" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><AdminPanelPage /></ProtectedRoute>} />
+      <Route path="/admin" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']} allowPlatformAdmin><AdminPanelPage /></ProtectedRoute>} />
       <Route path="/teachers/:memberId" element={<ProtectedRoute allowedRoles={['super_admin', 'school_admin']}><TeacherDetailPage /></ProtectedRoute>} />
       <Route path="/my-profile" element={<ProtectedRoute allowedRoles={['school_admin']}><MyProfilePage /></ProtectedRoute>} />
       <Route path="/my-result" element={<ProtectedRoute allowedRoles={['student']}><MyResultPage /></ProtectedRoute>} />
       <Route path="/school-profile" element={<ProtectedRoute allowedRoles={['school_admin']}><SchoolProfilePage /></ProtectedRoute>} />
       <Route path="/teacher-management" element={<ProtectedRoute allowedRoles={['school_admin']}><TeacherManagementPage /></ProtectedRoute>} />
       <Route path="/settings" element={<SettingsPage />} />
-      <Route path="/schools" element={<ProtectedRoute allowedRoles={['super_admin']}><SchoolsPage /></ProtectedRoute>} />
+      <Route path="/schools" element={<ProtectedRoute allowedRoles={['super_admin']} allowPlatformAdmin><SchoolsPage /></ProtectedRoute>} />
     </Route>
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes>;

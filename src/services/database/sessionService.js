@@ -20,7 +20,8 @@ import { ensureSchoolYearBuckets, promoteStudentsToNextYear } from './centralSch
  * …/sessions/{year}/results/{classId}/{term}/{studentMasterId}
  * …/sessions/{year}/attendance/{date}/{classId}/{studentMasterId}
  * …/sessions/{year}/passedArchive/{studentMasterId}        ← that year's Class-5 leavers
- * schoolData/{schoolId}/sessionsIndex/{year}               ← opened-year registry
+ * …/schools/{schoolId}/sessionsIndex/{year}                ← opened-year registry
+ * schoolData/{schoolId}/sessionsIndex/{year}               ← legacy registry (read-merge only)
  * ```
  *
  * A past year is immutable history: switching to it only *reads*. Year-end
@@ -54,15 +55,49 @@ async function ensureSchoolYearBucketsForSchool(schoolId, year) {
   return ensureSchoolYearBuckets(location, year);
 }
 
-/** Live index of opened academic years: `{ 2026: { year, startedAt } }`. */
+/**
+ * Live index of opened academic years: `{ 2026: { year, startedAt } }`.
+ * The registry now lives in the hierarchical school node; the legacy
+ * `schoolData/{schoolId}/sessionsIndex` is merged in underneath so years
+ * opened before the move still list (hierarchical entry wins per year).
+ */
 export function subscribeSessions(schoolId, callback, onStatus) {
   if (!schoolId) { callback({}); return () => {}; }
-  return safeSubscribe(dbPaths.sessions(schoolId), (value) => callback(asRecord(value)), {}, onStatus);
+  let legacy = {};
+  let primary = {};
+  let disposed = false;
+  const emit = () => { if (!disposed) callback({ ...legacy, ...primary }); };
+  const offLegacy = safeSubscribe(dbPaths.sessions(schoolId), (value) => {
+    legacy = asRecord(value);
+    emit();
+  }, {}, onStatus);
+  let offPrimary = () => {};
+  const attach = (path) => {
+    if (!path || disposed) return;
+    offPrimary = safeSubscribe(path, (value) => {
+      primary = asRecord(value);
+      emit();
+    }, {}, onStatus);
+  };
+  const known = dbPaths.sessionsIndex(schoolId);
+  if (known) attach(known);
+  else {
+    hydrateSchoolLocation(schoolId)
+      .then(() => attach(dbPaths.sessionsIndex(schoolId)))
+      .catch(() => {});
+  }
+  return () => { disposed = true; offLegacy?.(); offPrimary?.(); };
 }
 
 export async function readSessions(schoolId) {
   if (!schoolId) return {};
-  return asRecord(await safeRead(dbPaths.sessions(schoolId), {}));
+  if (!dbPaths.sessionsIndex(schoolId)) await hydrateSchoolLocation(schoolId).catch(() => null);
+  const primaryPath = dbPaths.sessionsIndex(schoolId);
+  const [legacy, primary] = await Promise.all([
+    safeRead(dbPaths.sessions(schoolId), {}),
+    primaryPath ? safeRead(primaryPath, {}) : Promise.resolve({}),
+  ]);
+  return { ...asRecord(legacy), ...asRecord(primary) };
 }
 
 /**
@@ -77,12 +112,24 @@ export async function readSessions(schoolId) {
 export async function ensureSession(schoolId, year, meta = {}) {
   const normalized = normalizeSessionYear(year);
   if (!schoolId || !normalized) return { synced: false, year: '' };
-  const existing = await safeRead(dbPaths.sessionMeta(schoolId, normalized), null);
+  if (!dbPaths.sessionsIndexEntry(schoolId, normalized)) {
+    await hydrateSchoolLocation(schoolId).catch(() => null);
+  }
+  // New registry entries go to the hierarchical school node; the legacy
+  // registry is only a read fallback (and the write target for a legacy-only
+  // school whose hierarchy location is unknown).
+  const entryPath = dbPaths.sessionsIndexEntry(schoolId, normalized)
+    || dbPaths.sessionMeta(schoolId, normalized);
+  const [existing, legacyExisting] = await Promise.all([
+    safeRead(entryPath, null),
+    safeRead(dbPaths.sessionMeta(schoolId, normalized), null),
+  ]);
   const buckets = await ensureSchoolYearBucketsForSchool(schoolId, normalized);
-  if (existing && typeof existing === 'object') {
+  if ((existing && typeof existing === 'object')
+    || (legacyExisting && typeof legacyExisting === 'object')) {
     return { synced: buckets.synced !== false, year: normalized, created: false, buckets };
   }
-  const result = await safeUpdate(dbPaths.sessionMeta(schoolId, normalized), cleanForCloud({
+  const result = await safeUpdate(entryPath, cleanForCloud({
     year: normalized,
     startedAt: new Date().toISOString(),
     ...meta,
@@ -95,7 +142,7 @@ export async function readSessionYears(schoolId) {
   if (!schoolId) return [];
   const root = `${(dbPaths.studentMaster(schoolId) || '').replace(/\/studentMaster$/, '')}/sessions`;
   const [registry, nodes] = await Promise.all([
-    safeRead(dbPaths.sessions(schoolId), {}),
+    readSessions(schoolId),
     safeRead(root, {}),
   ]);
   return [...new Set([

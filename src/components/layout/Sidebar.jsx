@@ -102,7 +102,8 @@ const NAV_ITEMS = [
     to: '/schools',
     label: 'স্কুল ডিরেক্টরি',
     icon: Building2,
-    roles: ['super_admin'],
+    roles: ['super_admin', 'school_admin'],
+    adminPanelOnly: true,
     hint: 'সিস্টেম নিয়ন্ত্রণ',
   },
   {

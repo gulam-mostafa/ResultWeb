@@ -290,6 +290,12 @@ export const dbPaths = Object.freeze({
   smsCentral: () => 'smsCentral',
   /** `smsCentral/balance` — কেন্দ্রীয় ব্যালেন্সের পাতা (পাঠানোর পর শুধু এটাই কাটা হয়)। */
   smsCentralBalance: () => 'smsCentral/balance',
+  /**
+   * `platformAdmins/{uid}` — প্ল্যাটফর্ম মালিকের তালিকা (মান true)। শুধু
+   * Firebase Console থেকে বসানো যায়; অ্যাপ থেকে লেখা যায় না (rules-এ বন্ধ)।
+   * কেন্দ্রীয় SMS সেটআপের অধিকার এই ফ্ল্যাগ দিয়েই যাচাই হয়।
+   */
+  platformAdmin: (uid) => `platformAdmins/${segment(uid)}`,
   /** `smsUsage/{schoolId}` — এক বিদ্যালয়ের মাসভিত্তিক SMS ব্যবহার। */
   smsUsage: (schoolId) => `smsUsage/${segment(schoolId)}`,
   smsUsageMonth: (schoolId, month) => `smsUsage/${segment(schoolId)}/${segment(month)}`,
@@ -365,9 +371,22 @@ export const dbPaths = Object.freeze({
   /** 5th-grade graduates — permanent, never cleared by a session switch. */
   alumniArchive: (schoolId) => `${legacyRoot(schoolId)}/alumniArchive`,
   alumni: (schoolId, studentId) => `${legacyRoot(schoolId)}/alumniArchive/${segment(studentId)}`,
-  /** Registry of academic years that have been opened for this school. */
+  /** Legacy registry of opened academic years (read fallback only). */
   sessions: (schoolId) => `${legacyRoot(schoolId)}/sessionsIndex`,
   sessionMeta: (schoolId, year) => `${legacyRoot(schoolId)}/sessionsIndex/${segment(normalizeSessionYear(year, 'default'))}`,
+  /**
+   * Hierarchical opened-year registry: `…/schools/{schoolId}/sessionsIndex`.
+   * `null` while the school location is unknown (caller hydrates first).
+   * New writes go here; the legacy registry above is merged in on read.
+   */
+  sessionsIndex: (reference) => {
+    const base = resolveSchoolBase(reference);
+    return base ? `${base}/sessionsIndex` : null;
+  },
+  sessionsIndexEntry: (reference, year) => {
+    const base = resolveSchoolBase(reference);
+    return base ? `${base}/sessionsIndex/${segment(normalizeSessionYear(year, 'default'))}` : null;
+  },
 
   /* ---------------- Legacy academic-year partitioned nodes (READ FALLBACK ONLY) ----------------
    * Older `sessions/{year}/students/{studentId}` layout — read for old data only.

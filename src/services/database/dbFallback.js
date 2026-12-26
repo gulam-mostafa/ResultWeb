@@ -14,6 +14,17 @@ import { readJSON, writeJSON } from '../storageService.js';
 
 const cacheKey = (path) => `resultweb:firebase-cache:${String(path).replaceAll('/', ':')}`;
 
+/**
+ * `true` when RTDB security rules refused the write. Such a write can never
+ * succeed on replay, so it must NOT enter the offline queue — one queued
+ * permission-denied entry would block every later write behind it forever
+ * (head-of-line). Network failures still queue exactly as before.
+ */
+export const isPermissionDenied = (error) => Boolean(
+  error && (error.code === 'PERMISSION_DENIED'
+    || /permission[_ ]denied/i.test(String(error.message ?? ''))),
+);
+
 export const cached = (path, fallback = null) => readJSON(cacheKey(path), fallback);
 
 const cache = (path, value) => {
@@ -84,7 +95,8 @@ export async function safeWrite(path, value) {
   try {
     await set(ref(db, path), clean);
     return { synced: true };
-  } catch {
+  } catch (error) {
+    if (isPermissionDenied(error)) return { synced: false, denied: true };
     enqueueOffline({ op: 'set', path, value: clean });
     return { synced: false };
   }
@@ -104,7 +116,8 @@ export async function safeUpdate(path, patch) {
   try {
     await update(ref(db, path), clean);
     return { synced: true };
-  } catch {
+  } catch (error) {
+    if (isPermissionDenied(error)) return { synced: false, denied: true };
     enqueueOffline({ op: 'update', path, patch: clean });
     return { synced: false };
   }
@@ -116,7 +129,8 @@ export async function safeRemove(path) {
     await update(ref(db), { [path]: null });
     cache(path, null);
     return { synced: true };
-  } catch {
+  } catch (error) {
+    if (isPermissionDenied(error)) return { synced: false, denied: true };
     enqueueOffline({ op: 'remove', path });
     return { synced: false };
   }
@@ -156,7 +170,8 @@ export async function safeMultiPathUpdate(entries) {
   try {
     await update(ref(db), payload);
     return { synced: true, paths: paths.length };
-  } catch {
+  } catch (error) {
+    if (isPermissionDenied(error)) return { synced: false, denied: true, paths: paths.length };
     // A failed atomic write is queued as ONE unit, so a replay can never leave a
     // half-written multi-node change behind.
     enqueueOffline({ op: 'multipath', entries: payload });
@@ -276,7 +291,13 @@ export function flushOfflineQueue() {
         } else if (entry.op === 'remove') {
           await update(ref(db), { [entry.path]: null });
         }
-      } catch {
+      } catch (error) {
+        if (isPermissionDenied(error)) {
+          // Rules refused this entry; replaying it later can never succeed and
+          // it would block every write queued behind it. Drop it and continue.
+          withoutEntry(entry);
+          continue;
+        }
         // Keep THIS entry and everything after it: the order must survive a retry.
         return { synced: false, replayed, pending: readOfflineQueue().length };
       }

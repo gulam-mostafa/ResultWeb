@@ -356,7 +356,7 @@ export function SchoolDataProvider({ children }) {
    * here so the promotion path resolves even if this effect runs first.
    * ---------------------------------------------------------------- */
   useEffect(() => {
-    if (!schoolRef || !schoolId) {
+    if (!schoolRef || !schoolId || !canWriteTenant) {
       setPromotionState(normalizePromotionState(null));
       setPromotionStateLoaded(false);
       return undefined;
@@ -366,7 +366,7 @@ export function SchoolDataProvider({ children }) {
       setPromotionState(state);
       setPromotionStateLoaded(true);
     });
-  }, [schoolRef, schoolId, activeYear]);
+  }, [schoolRef, schoolId, activeYear, canWriteTenant]);
 
   /* ---------------------------------------------------------------- *
    * Viewed-year promotion state — the log of the year ON SCREEN.
@@ -381,7 +381,7 @@ export function SchoolDataProvider({ children }) {
    * subscription keeps it honest if another device writes.
    * ---------------------------------------------------------------- */
   useEffect(() => {
-    if (viewYear === activeYear || !schoolRef || !schoolId) {
+    if (viewYear === activeYear || !schoolRef || !schoolId || !canWriteTenant) {
       setViewedPromotionState(normalizePromotionState(null));
       setViewedPromotionStateLoaded(false);
       return undefined;
@@ -391,7 +391,7 @@ export function SchoolDataProvider({ children }) {
       setViewedPromotionState(state);
       setViewedPromotionStateLoaded(true);
     });
-  }, [schoolRef, schoolId, viewYear, activeYear]);
+  }, [schoolRef, schoolId, viewYear, activeYear, canWriteTenant]);
 
   /* ---------------------------------------------------------------- *
    * Online / offline listener

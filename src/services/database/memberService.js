@@ -9,7 +9,9 @@ import {
   restoreSoftRemovedTeacher,
   softRemoveTeacher,
   subscribeActiveSchoolTeachers,
+  subscribeSchoolTeacher,
   subscribeSchoolTeachers,
+  syncApprovedMemberIndex,
   transferAssignments as transferAssignmentsStore,
   updateMemberLeaveIntent as updateMemberLeaveIntentStore,
   updateTeacherAdmin,
@@ -28,6 +30,16 @@ export function subscribeMembers(schoolId, callback, onStatus) {
 
 export function subscribeActiveMembers(schoolId, callback, onStatus) {
   return subscribeActiveSchoolTeachers(schoolId, callback, onStatus);
+}
+
+/** Live watch on ONE member record (own membership; pending-safe leaf read). */
+export function subscribeOwnMember(schoolId, memberId, callback, onStatus) {
+  return subscribeSchoolTeacher(schoolId, memberId, callback, onStatus);
+}
+
+/** Self-heal the approved-member index entry used by central-SMS rules. */
+export async function syncOwnApprovedIndex(schoolId, uid, approved) {
+  return syncApprovedMemberIndex(schoolId, uid, approved);
 }
 
 export async function readMember(schoolId, memberId) {
@@ -120,6 +132,8 @@ export async function listMemberSchools(uid) {
 export default {
   subscribeMembers,
   subscribeActiveMembers,
+  subscribeOwnMember,
+  syncOwnApprovedIndex,
   readMember,
   readUserSchoolPointer,
   registerMember,

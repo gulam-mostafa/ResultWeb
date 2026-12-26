@@ -288,6 +288,17 @@ export function centralSendReady(central) {
 }
 
 /**
+ * কেন্দ্রীয় সেটআপ (Worker URL/Shared Key/টপ-আপ) কে দেখতে ও বদলাতে পারবে —
+ * শুধু প্ল্যাটফর্মের মালিক: super_admin, অথবা RTDB-র `platformAdmins/{uid}`
+ * তালিকায় থাকা অ্যাকাউন্ট (AuthContext পড়ে দেয়)। সাধারণ শিক্ষক ও স্কুল
+ * অ্যাডমিন (প্রতিষ্ঠাতা হলেও) নয় — প্রতিটা স্কুলেরই প্রতিষ্ঠাতা থাকে,
+ * কেন্দ্রীয় বান্ডেল পুরো প্ল্যাটফর্মের। Rules-ও একই শর্তে লেখা আটকায়।
+ */
+export function canManageCentralSms(user, isPlatformAdmin) {
+  return user?.role === 'super_admin' || isPlatformAdmin === true;
+}
+
+/**
  * কেন্দ্রীয় সেটআপ যাচাই — কোনো SMS না পাঠিয়ে Worker-কে খালি প্রাপক তালিকা
  * পাঠানো হয়। Worker আগে Secret, তারপর Shared Key, তারপর প্রাপক দেখে —
  * তাই জবাবের HTTP কোড থেকেই বোঝা যায় কোন ধাপ বাকি: 500 = Secret বসেনি,

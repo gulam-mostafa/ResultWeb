@@ -43,7 +43,7 @@ function formatSuggestionDate(iso) {
 }
 
 export default function SuggestionsPage({ manage = false }) {
-  const { user, isSuperAdmin, isSchoolAdmin, canManageStudents } = useAuth() || {};
+  const { user, isSuperAdmin, isPlatformAdmin, canManageStudents } = useAuth() || {};
   const toast = useToast();
   const [searchParams] = useSearchParams();
 
@@ -52,7 +52,9 @@ export default function SuggestionsPage({ manage = false }) {
   const manageSchoolId = manage ? String(user?.schoolId || '').trim() : '';
   const schoolId = manage ? manageSchoolId : publicSchoolId;
 
-  const canManageGlobal = Boolean(isSuperAdmin || (isSchoolAdmin && user?.isFounder));
+  // গ্লোবাল সাজেশন শুধু প্ল্যাটফর্ম মালিকের (security rules-ও তাই বলে);
+  // প্রতিটি স্কুলের প্রতিষ্ঠাতা গ্লোবাল তালিকা বদলাতে পারবেন না।
+  const canManageGlobal = Boolean(isSuperAdmin || isPlatformAdmin);
   const canManageSchool = Boolean(manage && canManageStudents && manageSchoolId);
 
   const [subject, setSubject] = useState(SUGGESTION_SUBJECT_IDS[0]);

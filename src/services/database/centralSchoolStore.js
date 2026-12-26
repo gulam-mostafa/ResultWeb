@@ -1,9 +1,16 @@
-import { runTransaction, ref } from 'firebase/database';
-import { db } from '../../firebase/firebaseConfig.js';
+import { auth } from '../../firebase/firebaseConfig.js';
 import { MEMBER_STATUS, resolveClassKey } from '../../utils/constants.js';
 import { normalizeSchoolProfile, pickProfileFields } from '../../utils/schoolProfile.js';
 import { normalizeRoll, planPromotionRolls } from '../../utils/rollAssignment.js';
-import { cleanForCloud, safeRead, safeRemove, safeSubscribe, safeUpdate } from './dbFallback.js';
+import {
+  cleanForCloud,
+  safeMultiPathUpdate,
+  safeRead,
+  safeRemove,
+  safeSubscribe,
+  safeUpdate,
+  safeWrite,
+} from './dbFallback.js';
 import { normalizeAssignments } from './teacherAssignmentService.js';
 import {
   activityTotalsByStudent,
@@ -1494,12 +1501,16 @@ export async function registerSchoolInHierarchy(location, school) {
 
   const founder = school?.founder && typeof school.founder === 'object' ? school.founder : null;
   const uid = String(founder?.uid ?? '').trim();
+  let founderGranted = false;
   if (uid) {
-    const teachers = asRecord(await safeRead(`${basePath}/teachers`, {}));
-    const incumbentFounder = Object.values(teachers).find(
-      (teacher) => teacher && teacher.isFounder === true && teacher.isDeleted !== true && teacher.uid !== uid,
-    );
-    if (!incumbentFounder) {
+    // Brand-new school: the creator becomes founder/admin. Security rules only
+    // allow a self-approved founder record while the school has NO teacher
+    // records yet, so a name collision with an existing school is refused by
+    // the database itself and the caller falls through to a pending join.
+    const ownRecord = await safeRead(`${basePath}/teachers/${uid}`, null);
+    if (ownRecord && typeof ownRecord === 'object' && ownRecord.isDeleted !== true) {
+      founderGranted = ownRecord.isFounder === true && ownRecord.status === MEMBER_STATUS.APPROVED;
+    } else {
       const founderName = String(founder.name ?? school?.createdBy ?? '').trim() || 'প্রতিষ্ঠাতা অ্যাডমিন';
       const teacher = cleanForCloud({
         uid,
@@ -1524,7 +1535,12 @@ export async function registerSchoolInHierarchy(location, school) {
         createdAt: now,
         updatedAt: now,
       });
-      writes.push(await safeUpdate(`${basePath}/teachers/${uid}`, teacher));
+      const founderWrite = await safeUpdate(`${basePath}/teachers/${uid}`, teacher);
+      writes.push(founderWrite);
+      founderGranted = founderWrite?.synced !== false;
+      if (founderGranted) {
+        await syncApprovedMemberIndex(id, uid, true);
+      }
       writes.push(await safeUpdate(getUserPath(uid), {
         uid,
         name: teacher.name,
@@ -1564,7 +1580,42 @@ export async function registerSchoolInHierarchy(location, school) {
       createdBy: school?.createdBy ?? null,
     },
     created: true,
+    founder: founderGranted,
   };
+}
+
+/**
+ * Marks a school verified/unverified in BOTH places that display it — the
+ * public directory entry and the school profile — in one atomic write, so
+ * the Schools list and the sidebar badge can never disagree. Security rules
+ * reserve `verified*` fields to the platform owner; there is no admin UI for
+ * this yet (owner calls it from the future Admin Panel).
+ */
+export async function setSchoolVerified(location, schoolId, verified, actorUid = '') {
+  const normalized = normalizeLocation({
+    divisionId: location?.divisionId,
+    districtId: location?.districtId,
+    upazilaId: location?.upazilaId,
+    schoolId,
+  });
+  if (!normalized) return { synced: false };
+  const now = new Date().toISOString();
+  const patch = {
+    verified: Boolean(verified),
+    verifiedAt: now,
+    verifiedBy: String(actorUid || ''),
+  };
+  const indexPath = getSchoolIndexEntryPath(
+    normalized.divisionId,
+    normalized.districtId,
+    normalized.upazilaId,
+    schoolId,
+  );
+  const profilePath = `${getSchoolBasePath(normalized)}/profile`;
+  return safeMultiPathUpdate(Object.fromEntries([
+    ...Object.entries(patch).map(([key, value]) => [`${indexPath}/${key}`, value]),
+    ...Object.entries(patch).map(([key, value]) => [`${profilePath}/${key}`, value]),
+  ]));
 }
 
 export async function ensureDemoSchoolInHierarchy(extra = {}) {
@@ -1660,7 +1711,7 @@ export async function syncSchoolRegistryWithProfile(schoolId, previous = {}, nex
       oldLocation.upazilaId,
       schoolId,
     );
-    if (oldIndexPath !== newIndexPath) results.push(await safeUpdate(oldIndexPath, { [schoolId]: null }));
+    if (oldIndexPath !== newIndexPath) results.push(await safeRemove(oldIndexPath));
   }
   return { synced: results.every((entry) => entry?.synced !== false) };
 }
@@ -1771,30 +1822,82 @@ export function subscribeActiveSchoolTeachers(schoolId, callback, onStatus) {
   }, onStatus);
 }
 
+/**
+ * One teacher record, read as a LEAF (`teachers/{uid}`). Security rules let a
+ * pending/non-member user read only their own record, never the whole list —
+ * login, join and approval-waiting all depend on this leaf read.
+ */
 export async function readSchoolTeacher(schoolId, memberId) {
   if (!schoolId || !memberId) return null;
   const targetPath = await resolveSchoolTeachersPath(schoolId);
-  const teachers = asRecord(await safeRead(targetPath, {}));
-  if (teachers[memberId]) return teachers[memberId];
-  const fallbackTeachers = asRecord(await safeRead(dbPaths.teachers(schoolId), {}));
-  if (fallbackTeachers[memberId]) return fallbackTeachers[memberId];
-  const legacy = asRecord(await safeRead(dbPaths.legacyMembers(schoolId), {}));
-  return legacy[memberId] ?? null;
+  const record = await safeRead(`${targetPath}/${memberId}`, null);
+  if (record && typeof record === 'object') return record;
+  const fallbackPath = dbPaths.teachers(schoolId);
+  if (fallbackPath !== targetPath) {
+    const fallback = await safeRead(`${fallbackPath}/${memberId}`, null);
+    if (fallback && typeof fallback === 'object') return fallback;
+  }
+  const legacy = await safeRead(`${dbPaths.legacyMembers(schoolId)}/${memberId}`, null);
+  return legacy && typeof legacy === 'object' ? legacy : null;
+}
+
+/**
+ * Live subscription to ONE teacher record (own membership watch). Merges the
+ * legacy member leaf underneath the hierarchical record.
+ */
+export function subscribeSchoolTeacher(schoolId, memberId, callback, onStatus) {
+  if (!schoolId || !memberId) {
+    callback(null);
+    return () => {};
+  }
+  let primary = null;
+  let legacy = null;
+  let disposed = false;
+  const emit = () => { if (!disposed) callback(primary ?? legacy ?? null); };
+  let offPrimary = safeSubscribe(`${dbPaths.teachers(schoolId)}/${memberId}`, (value) => {
+    primary = value && typeof value === 'object' ? value : null;
+    emit();
+  }, null, onStatus);
+  const offLegacy = safeSubscribe(`${dbPaths.legacyMembers(schoolId)}/${memberId}`, (value) => {
+    legacy = value && typeof value === 'object' ? value : null;
+    emit();
+  }, null, onStatus);
+  hydrateSchoolLocation(schoolId)
+    .then((location) => {
+      if (disposed || !location) return;
+      const hierarchical = `${getSchoolBasePath(location)}/teachers/${memberId}`;
+      if (!hierarchical || hierarchical === `${dbPaths.teachers(schoolId)}/${memberId}`) return;
+      const previous = offPrimary;
+      offPrimary = safeSubscribe(hierarchical, (value) => {
+        primary = value && typeof value === 'object' ? value : null;
+        emit();
+      }, null, onStatus);
+      previous?.();
+    })
+    .catch(() => {});
+  return () => {
+    disposed = true;
+    offPrimary?.();
+    offLegacy?.();
+  };
 }
 
 async function locateTeacherRecord(schoolId, memberId) {
   const targetPath = await resolveSchoolTeachersPath(schoolId);
-  const teachers = asRecord(await safeRead(targetPath, {}));
-  if (teachers[memberId]) {
-    return { path: targetPath, record: teachers[memberId] };
+  const record = await safeRead(`${targetPath}/${memberId}`, null);
+  if (record && typeof record === 'object') {
+    return { path: targetPath, record };
   }
-  const fallbackTeachers = asRecord(await safeRead(dbPaths.teachers(schoolId), {}));
-  if (fallbackTeachers[memberId]) {
-    return { path: targetPath, record: fallbackTeachers[memberId] };
+  const fallbackPath = dbPaths.teachers(schoolId);
+  if (fallbackPath !== targetPath) {
+    const fallback = await safeRead(`${fallbackPath}/${memberId}`, null);
+    if (fallback && typeof fallback === 'object') {
+      return { path: fallbackPath, record: fallback };
+    }
   }
-  const legacy = asRecord(await safeRead(dbPaths.legacyMembers(schoolId), {}));
-  if (legacy[memberId]) {
-    return { path: dbPaths.legacyMembers(schoolId), record: legacy[memberId] };
+  const legacy = await safeRead(`${dbPaths.legacyMembers(schoolId)}/${memberId}`, null);
+  if (legacy && typeof legacy === 'object') {
+    return { path: dbPaths.legacyMembers(schoolId), record: legacy };
   }
   return { path: targetPath, record: null };
 }
@@ -1821,8 +1924,33 @@ export async function readUserPointer(uid) {
   return pointer;
 }
 
+const currentAuthUid = () => {
+  try {
+    return auth?.currentUser?.uid ?? '';
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * Maintains `approvedMemberIndex/{uid}/{schoolId}` — the index security rules
+ * use to prove "approved teacher somewhere" for the global central-SMS node.
+ * Rules verify the claim against the school's teachers record, so a forged
+ * entry cannot be written. Called on approve/remove/leave/delete and as a
+ * self-heal on login.
+ */
+export async function syncApprovedMemberIndex(schoolId, uid, approved) {
+  if (!schoolId || !uid) return { synced: false };
+  const path = `approvedMemberIndex/${uid}/${schoolId}`;
+  return approved ? safeWrite(path, true) : safeRemove(path);
+}
+
 async function syncTeacherUserPointer(schoolId, member, location = null) {
   if (!member?.uid) return { synced: false };
+  // The users/{uid} pointer is writable only by its owner (security rules).
+  // An approver acting on someone else must not write it — a refused write
+  // would poison the offline queue. The member's own login self-heals it.
+  if (currentAuthUid() !== member.uid) return { synced: true, skipped: true };
   const resolved = location
     ?? rememberSchoolLocation({
       schoolId,
@@ -1847,7 +1975,7 @@ async function syncTeacherUserPointer(schoolId, member, location = null) {
     safeUpdate(dbPaths.user(member.uid), clean),
     safeUpdate(dbPaths.userSchool(member.uid, schoolId), cleanForCloud({
       schoolId,
-      name: member.name ?? '',
+      name: member.schoolName ?? '',
       status: member.status ?? MEMBER_STATUS.PENDING,
       role: member.role ?? 'school_admin',
       isDeleted: Boolean(member.isDeleted),
@@ -1884,62 +2012,64 @@ export async function registerSchoolTeacher(schoolId, member, { founder = false 
     joinedAt: now,
   });
 
-  try {
-    const legacy = asRecord(await safeRead(dbPaths.legacyMembers(schoolId), {}));
-    const legacyMember = legacy[member.uid]
-      ? cleanForCloud({ ...legacy[member.uid], ...location, schoolId })
-      : null;
-
-    let resultMember = null;
-    let created = false;
-    const transaction = await runTransaction(ref(db, path), (current) => {
-      const teachers = asRecord(current);
-      const existing = teachers[member.uid];
-      if (existing && existing.isDeleted !== true) {
-        resultMember = existing;
-        return;
-      }
-      if (legacyMember) {
-        resultMember = legacyMember;
-        teachers[member.uid] = resultMember;
-        created = true;
-        return teachers;
-      }
-      const isFounder = founder === true && Object.keys(teachers).length === 0;
-      resultMember = isFounder
-        ? {
-            ...candidate,
-            status: MEMBER_STATUS.APPROVED,
-            isFounder: true,
-            isAdmin: true,
-            canApprove: true,
-            role: 'school_admin',
-            approvedAt: now,
-            approvedBy: member.uid,
-            approvedByName: candidate.name || 'প্রতিষ্ঠাতা অ্যাডমিন',
-          }
-        : candidate;
-      teachers[member.uid] = resultMember;
-      created = true;
-      return teachers;
-    }, { applyLocally: false });
-
-    const saved = transaction.snapshot?.val();
-    const savedMember = resultMember || saved?.[member.uid] || null;
-    if (legacyMember && savedMember) {
-      await safeUpdate(dbPaths.legacyMembers(schoolId), { [member.uid]: null });
+  // Leaf reads/writes only: security rules let a joiner touch just their own
+  // teachers/{uid} record. Joining an existing school creates a PENDING
+  // request; only that school's admin can approve it. Creating a brand-new
+  // school (no teacher records yet) self-approves the founder — the rules
+  // enforce both halves, so no client-side check can be bypassed.
+  const existing = await safeRead(`${path}/${member.uid}`, null);
+  if (existing && typeof existing === 'object' && existing.isDeleted !== true) {
+    const pointer = await syncTeacherUserPointer(schoolId, existing, location);
+    if (existing.status === MEMBER_STATUS.APPROVED) {
+      await syncApprovedMemberIndex(schoolId, member.uid, true);
     }
-    const pointer = await syncTeacherUserPointer(schoolId, savedMember ?? candidate, location);
-    return { synced: transaction.committed || pointer.synced, member: savedMember, created };
-  } catch {
-    const teachers = asRecord(await safeRead(path, {}));
-    if (teachers[member.uid] && teachers[member.uid].isDeleted !== true) {
-      return { synced: true, member: teachers[member.uid], created: false };
-    }
-    const result = await safeUpdate(path, { [member.uid]: candidate });
-    const pointer = await syncTeacherUserPointer(schoolId, candidate, location);
-    return { ...result, synced: result.synced || pointer.synced, member: candidate, created: true };
+    return { synced: pointer.synced !== false, member: existing, created: false };
   }
+
+  const legacyRecord = await safeRead(`${dbPaths.legacyMembers(schoolId)}/${member.uid}`, null);
+  if (legacyRecord && typeof legacyRecord === 'object' && legacyRecord.isDeleted !== true
+    && path !== dbPaths.legacyMembers(schoolId)) {
+    // Migrate the legacy member record verbatim (status/flags preserved;
+    // rules compare them against the legacy copy), then drop the legacy leaf.
+    const migrated = cleanForCloud({ ...legacyRecord, ...(location ?? {}), schoolId });
+    const wrote = await safeUpdate(path, { [member.uid]: migrated });
+    if (wrote?.synced !== false) {
+      await safeRemove(`${dbPaths.legacyMembers(schoolId)}/${member.uid}`);
+      const pointer = await syncTeacherUserPointer(schoolId, migrated, location);
+      if (migrated.status === MEMBER_STATUS.APPROVED) {
+        await syncApprovedMemberIndex(schoolId, member.uid, true);
+      }
+      return { synced: pointer.synced !== false, member: migrated, created: true };
+    }
+    // Migration refused (e.g. legacy-only school): keep using the legacy record.
+    const pointer = await syncTeacherUserPointer(schoolId, legacyRecord, location);
+    return { synced: pointer.synced !== false, member: legacyRecord, created: false };
+  }
+
+  if (founder === true) {
+    const founderRecord = {
+      ...candidate,
+      status: MEMBER_STATUS.APPROVED,
+      isFounder: true,
+      isAdmin: true,
+      canApprove: true,
+      role: 'school_admin',
+      approvedAt: now,
+      approvedBy: member.uid,
+      approvedByName: candidate.name || 'প্রতিষ্ঠাতা অ্যাডমিন',
+    };
+    const wrote = await safeUpdate(path, { [member.uid]: founderRecord });
+    if (wrote?.synced !== false) {
+      await syncApprovedMemberIndex(schoolId, member.uid, true);
+      const pointer = await syncTeacherUserPointer(schoolId, founderRecord, location);
+      return { synced: pointer.synced !== false, member: founderRecord, created: true };
+    }
+    // School already has teachers: fall through to a pending join request.
+  }
+
+  const result = await safeUpdate(path, { [member.uid]: candidate });
+  const pointer = await syncTeacherUserPointer(schoolId, candidate, location);
+  return { ...result, synced: result.synced || pointer.synced, member: candidate, created: true };
 }
 
 async function canActorApprove(schoolId, actor) {
@@ -1979,6 +2109,7 @@ export async function updateTeacherStatus(schoolId, memberId, status, actor = nu
   if (actor?.uid) patch.updatedBy = actor.uid;
   const { result, member } = await writeTeacherRecord(schoolId, memberId, patch, located);
   await syncTeacherUserPointer(schoolId, member);
+  await syncApprovedMemberIndex(schoolId, memberId, status === MEMBER_STATUS.APPROVED);
   return result;
 }
 
@@ -2028,6 +2159,7 @@ export async function softRemoveTeacher(schoolId, memberId, actor = null) {
   });
   const { result, member: updated } = await writeTeacherRecord(schoolId, memberId, patch, located);
   await syncTeacherUserPointer(schoolId, updated);
+  await syncApprovedMemberIndex(schoolId, memberId, false);
   return result;
 }
 
@@ -2047,6 +2179,7 @@ export async function restoreSoftRemovedTeacher(schoolId, memberId, actor = null
   });
   const { result, member: updated } = await writeTeacherRecord(schoolId, memberId, patch, located);
   await syncTeacherUserPointer(schoolId, updated);
+  await syncApprovedMemberIndex(schoolId, memberId, false);
   return result;
 }
 
@@ -2087,6 +2220,7 @@ export async function removeTeacherRecord(schoolId, memberId, actor = null) {
   if (!located.record) return { synced: false, reason: 'not-found' };
   const removed = await safeRemove(`${located.path}/${memberId}`);
   await safeRemove(dbPaths.userSchool(memberId, schoolId));
+  await syncApprovedMemberIndex(schoolId, memberId, false);
   return removed;
 }
 
@@ -2130,6 +2264,7 @@ export async function leaveSchool(schoolId, memberId, actor = null, { hard = fal
   });
   const { result, member: updated } = await writeTeacherRecord(schoolId, memberId, patch, self.located);
   await syncTeacherUserPointer(schoolId, updated);
+  await syncApprovedMemberIndex(schoolId, memberId, false);
   return { ...result, ok: result?.synced !== false, hard: false };
 }
 

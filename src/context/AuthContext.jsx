@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { MEMBER_STATUS, ROLES, STORAGE_KEYS } from '../utils/constants.js';
 import { createSession, readSession, persistSession, clearSession, landingRouteFor, verifyEmisCredentials, refreshSessionExpiry } from '../services/authService.js';
 import { ensureSchoolProfile, readSchoolProfile } from '../services/database/schoolProfileService.js';
-import { executePendingLeave, readMember, registerMember, subscribeMembers, updateMemberLeaveIntent } from '../services/database/memberService.js';
+import { executePendingLeave, readMember, registerMember, subscribeOwnMember, syncOwnApprovedIndex, updateMemberLeaveIntent } from '../services/database/memberService.js';
 import { archiveAndRemoveAccount } from '../services/database/accountDeletionService.js';
 import { deleteFirebaseAccount, loginFirebaseAccount } from '../services/firebaseAuthService.js';
 import {
@@ -12,7 +12,8 @@ import {
   ensureDemoSchool,
   getSchool,
 } from '../services/database/schoolRegistryService.js';
-import { resolveSchoolLocation, hydrateSchoolLocation, rememberSchoolLocation } from '../services/database/dbPaths.js';
+import { resolveSchoolLocation, hydrateSchoolLocation, rememberSchoolLocation, dbPaths } from '../services/database/dbPaths.js';
+import { safeRead } from '../services/database/dbFallback.js';
 import { readJSON as readCache, writeJSON as writeCache } from '../services/storageService.js';
 
 const AuthContext = createContext(null);
@@ -136,6 +137,21 @@ export function AuthProvider({ children }) {
   // Bumped when a real school's `schoolLocator` pointer arrives, so the memoised
   // `schoolRef` below re-resolves to the full hierarchical quadruple.
   const [locationVersion, setLocationVersion] = useState(0);
+  // প্ল্যাটফর্ম মালিক কি না — RTDB-র platformAdmins/{uid} ফ্ল্যাগ (শুধু
+  // Firebase Console থেকে বসানো যায়)। কেন্দ্রীয় SMS সেটআপের মতো
+  // প্ল্যাটফর্ম-স্তরের কাজ এই ফ্ল্যাগ দিয়েই খোলে; স্কুলের প্রতিষ্ঠাতা
+  // হলেই হয় না (প্রতিটা স্কুলেরই প্রতিষ্ঠাতা থাকে)।
+  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
+
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid) { setIsPlatformAdmin(false); return undefined; }
+    let active = true;
+    safeRead(dbPaths.platformAdmin(uid), null)
+      .then((value) => { if (active) setIsPlatformAdmin(value === true); })
+      .catch(() => { if (active) setIsPlatformAdmin(false); });
+    return () => { active = false; };
+  }, [user?.uid]);
 
   /**
    * Requirement: every signed-in user — including Demo / Bypass Login — always has a
@@ -173,9 +189,15 @@ export function AuthProvider({ children }) {
         ? stampSession({ ...current, user: { ...current.user, ...cached.member } })
         : current));
     }
-    return subscribeMembers(user.schoolId, (members) => {
-      const member = members?.[user.uid];
+    // Own-record leaf watch: a pending teacher may read only their own
+    // teachers/{uid} record (security rules), never the whole member list.
+    return subscribeOwnMember(user.schoolId, user.uid, (member) => {
       if (!member) return;
+      // Self-heal the approved-member index central-SMS rules rely on
+      // (covers teachers approved before the index existed).
+      if (member.status === MEMBER_STATUS.APPROVED && member.isDeleted !== true) {
+        syncOwnApprovedIndex(user.schoolId, user.uid, true).catch(() => {});
+      }
       writeCache(STORAGE_KEYS.MEMBERSHIP, { schoolId: user.schoolId, uid: user.uid, member });
       setSession((current) => {
         if (current?.user?.uid !== user.uid) return current;
@@ -542,16 +564,19 @@ export function AuthProvider({ children }) {
       session, user: currentUser, role, isAuthenticated: Boolean(currentUser), status, error,
       schoolRef, activeYear: DEFAULT_ACTIVE_YEAR,
       isSuperAdmin: role === ROLES.SUPER_ADMIN, isSchoolAdmin: role === ROLES.SCHOOL_ADMIN,
+      isPlatformAdmin,
       isStudent: role === ROLES.STUDENT, isApprovedTeacher,
       canApproveTeachers: Boolean(role === ROLES.SCHOOL_ADMIN && currentUser?.status === MEMBER_STATUS.APPROVED && (currentUser?.isFounder || currentUser?.canApprove || currentUser?.isAdmin)),
-      // অ্যাডমিন প্যানেল (সিস্টেম কন্ট্রোলার) — শুধু সুপার অ্যাডমিন ও প্রতিষ্ঠাতা অ্যাডমিন।
-      canAccessAdminPanel: Boolean(role === ROLES.SUPER_ADMIN || (role === ROLES.SCHOOL_ADMIN && currentUser?.isFounder)),
+      // অ্যাডমিন প্যানেল (সিস্টেম কন্ট্রোলার) — শুধু প্ল্যাটফর্ম মালিক
+      // (platformAdmins ফ্ল্যাগ) ও সুপার অ্যাডমিন। প্রতিষ্ঠাতা অ্যাডমিন নয়:
+      // প্রতিটি স্কুলেই একজন প্রতিষ্ঠাতা থাকে, তিনি পুরো প্ল্যাটফর্মের মালিক নন।
+      canAccessAdminPanel: Boolean(role === ROLES.SUPER_ADMIN || isPlatformAdmin),
       canManageStudents: role === ROLES.SUPER_ADMIN || isApprovedTeacher,
       canEditMarks: role === ROLES.SUPER_ADMIN || isApprovedTeacher,
       canPrintDocuments: role === ROLES.SUPER_ADMIN || isApprovedTeacher,
       signInWithRole, signInTeacher, registerTeacher, applyToSchool, refreshMembership, signOut, verifySchool, landingRouteFor, deleteOwnAccount,
     };
-  }, [session, status, error, locationVersion, signInWithRole, signInTeacher, registerTeacher, refreshMembership, signOut, verifySchool, deleteOwnAccount]);
+  }, [session, status, error, locationVersion, isPlatformAdmin, signInWithRole, signInTeacher, registerTeacher, refreshMembership, signOut, verifySchool, deleteOwnAccount]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

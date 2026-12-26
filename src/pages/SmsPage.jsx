@@ -1,11 +1,12 @@
 /**
  * SmsPage — অভিভাবককে রেজাল্ট SMS পাঠানো (শুধু কেন্দ্রীয় বাল্ক SMS)।
  *
- * সাধারণ ইউজার: পাঠান / ইতিহাস। সুপার অ্যাডমিন: পাঠান / ইতিহাস /
- * টেমপ্লেট / সেটিংস। পাঠানোর উপায় বেছে নেওয়ার কোনো অপশন নেই — সব SMS
+ * সাধারণ ইউজার: পাঠান / ইতিহাস। প্ল্যাটফর্ম অ্যাডমিন (super_admin অথবা
+ * platformAdmins তালিকায় থাকা মালিক): পাঠান / ইতিহাস / টেমপ্লেট /
+ * সেটিংস। পাঠানোর উপায় বেছে নেওয়ার কোনো অপশন নেই — সব SMS
  * Cloudflare Worker দিয়ে BulkSMSBD থেকে যায় (এক প্যাকেজে সব স্কুল,
  * BulkSMSBD-এর চাবি শুধু Worker-এর Secret-এ, Blaze/কার্ড লাগে না)।
- * সুপার অ্যাডমিন সেটিংসে Worker URL + Shared Key দিলেই চালু।
+ * প্ল্যাটফর্ম অ্যাডমিন সেটিংসে Worker URL + Shared Key দিলেই চালু।
  * কেন্দ্রীয় পাঠানো এখনই হয়; সময় ঠিক করে পাঠানোর অপশন নেই।
  */
 import { useEffect, useMemo, useState } from 'react';
@@ -27,6 +28,7 @@ import {
   toggleSelectedStudentId,
   sendCentralSmsViaWorker,
   centralSendReady,
+  canManageCentralSms,
   testCentralConnection,
   centralSetupSteps,
   normalizeSmsConfig,
@@ -40,7 +42,7 @@ import {
   subscribeSmsUsage,
 } from '../services/sms/smsService.js';
 import { DEFAULT_TEMPLATES, TEMPLATE_PLACEHOLDERS, renderTemplate } from '../services/sms/smsTemplates.js';
-import { safeRead, safeUpdate, safeWrite } from '../services/database/dbFallback.js';
+import { safeRead, safeUpdate } from '../services/database/dbFallback.js';
 import { dbPaths } from '../services/database/dbPaths.js';
 
 const TERM_OPTIONS = TERMS.map((term) => ({ id: term.id, name: term.name }));
@@ -62,8 +64,10 @@ function termNameOf(termId) {
 
 export default function SmsPage() {
   const toast = useToast();
-  const { user } = useAuth() || {};
-  const isSuperAdmin = user?.role === 'super_admin';
+  const { user, isPlatformAdmin } = useAuth() || {};
+  // কেন্দ্রীয় সেটআপ শুধু প্ল্যাটফর্ম মালিকের — super_admin অথবা
+  // platformAdmins তালিকায় থাকা অ্যাকাউন্ট (স্কুলের প্রতিষ্ঠাতা হলেই নয়)।
+  const canManageCentral = canManageCentralSms(user, isPlatformAdmin);
   const schoolData = useSchoolData() || {};
   const {
     studentsByClass = {},
@@ -106,7 +110,7 @@ export default function SmsPage() {
   const [central, setCentral] = useState({ balance: 0, senderId: '', masking: false, rates: {}, workerUrl: '', sharedKey: '', updatedAt: '' });
   const [usage, setUsage] = useState({ sent: 0, failed: 0, segments: 0, cost: 0 });
 
-  // কেন্দ্রীয় Worker সেটআপ (সুপার অ্যাডমিন) — central এলে বসে (নিচের effect)।
+  // কেন্দ্রীয় Worker সেটআপ (প্ল্যাটফর্ম অ্যাডমিন) — central এলে বসে (নিচের effect)।
   const [workerUrlInput, setWorkerUrlInput] = useState('');
   const [sharedKeyInput, setSharedKeyInput] = useState('');
   const [savingWorker, setSavingWorker] = useState(false);
@@ -261,7 +265,7 @@ export default function SmsPage() {
 
   const handleSend = async () => {
     if (!centralReady) {
-      toast.error(isSuperAdmin
+      toast.error(canManageCentral
         ? 'কেন্দ্রীয় বান্ডেল সেটআপ হয়নি — সেটিংসে Worker URL ও Shared Key দিন।'
         : 'SMS এখনো চালু হয়নি — অ্যাডমিনের সাথে যোগাযোগ করুন।');
       return;
@@ -269,7 +273,7 @@ export default function SmsPage() {
     if (built.recipients.length === 0) { toast.error('পাঠানোর মতো প্রাপক নেই — নম্বর বা নম্বর (মার্কস) দেখুন।'); return; }
     // কেন্দ্রীয় ব্যালেন্স কম থাকলে আটকাবে।
     if (central.balance < totalSegments) {
-      toast.error(isSuperAdmin
+      toast.error(canManageCentral
         ? `কেন্দ্রীয় বান্ডেলে ${toBanglaNumber(central.balance)} SMS আছে, দরকার ${toBanglaNumber(totalSegments)} — ব্যালেন্স বাড়ান।`
         : `SMS ব্যালেন্স কম আছে — দরকার ${toBanglaNumber(totalSegments)} SMS। অ্যাডমিনের সাথে যোগাযোগ করুন।`);
       return;
@@ -303,10 +307,10 @@ export default function SmsPage() {
       if (summary.failed === 0) toast.success(`${toBanglaNumber(summary.sent)} জনে SMS পাঠানো হয়েছে।`);
       else toast.error(`${toBanglaNumber(summary.sent)} জনে গেছে, ${toBanglaNumber(summary.failed)} জনে যায়নি।`);
       if (summary.errorMessage) {
-        toast.error(isSuperAdmin ? summary.errorMessage : 'কিছু SMS যায়নি — অ্যাডমিনের সাথে যোগাযোগ করুন।');
+        toast.error(canManageCentral ? summary.errorMessage : 'কিছু SMS যায়নি — অ্যাডমিনের সাথে যোগাযোগ করুন।');
       }
     } catch (error) {
-      toast.error(isSuperAdmin ? (error?.message || 'SMS পাঠানো যায়নি।') : 'SMS পাঠানো যায়নি — অ্যাডমিনের সাথে যোগাযোগ করুন।');
+      toast.error(canManageCentral ? (error?.message || 'SMS পাঠানো যায়নি।') : 'SMS পাঠানো যায়নি — অ্যাডমিনের সাথে যোগাযোগ করুন।');
     } finally {
       setSending(false);
       setSendProgress(null);
@@ -319,7 +323,9 @@ export default function SmsPage() {
     try {
       const node = await safeRead(dbPaths.smsCentral(), null);
       const current = Number(asRecord(node).balance) || 0;
-      const result = await safeWrite(dbPaths.smsCentral(), { ...asRecord(node), balance: current + amount, updatedAt: new Date().toISOString() });
+      // Leaf update only — a whole-node replace could clobber workerUrl/sharedKey
+      // saved from another tab between the read above and this write.
+      const result = await safeUpdate(dbPaths.smsCentral(), { balance: current + amount, updatedAt: new Date().toISOString() });
       if (result?.synced) { toast.success(`${toBanglaNumber(amount)} SMS যোগ হয়েছে।`); setTopUpAmount(''); }
       else toast.error('যোগ হয়নি।');
     } catch {
@@ -327,7 +333,7 @@ export default function SmsPage() {
     }
   };
 
-  // কেন্দ্রীয় Worker সেটআপ সংরক্ষণ (সুপার অ্যাডমিন) — শুধু workerUrl/sharedKey
+  // কেন্দ্রীয় Worker সেটআপ সংরক্ষণ (প্ল্যাটফর্ম অ্যাডমিন) — শুধু workerUrl/sharedKey
   // পাতা লেখা হয়, ব্যালেন্স/রেট ছোঁয়া হয় না।
   const handleSaveWorkerSetup = async () => {
     setSavingWorker(true);
@@ -421,7 +427,7 @@ export default function SmsPage() {
   const visibleTabs = [
     { id: 'compose', label: 'পাঠান', icon: Send },
     { id: 'history', label: 'ইতিহাস', icon: History },
-    ...(isSuperAdmin ? [
+    ...(canManageCentral ? [
       { id: 'templates', label: 'টেমপ্লেট', icon: LayoutTemplate },
       { id: 'settings', label: 'সেটিংস', icon: Settings2 },
     ] : []),
@@ -432,8 +438,8 @@ export default function SmsPage() {
     <div className="space-y-4">
       <Card>
         <CardHeader title="এসএমএস — অভিভাবককে রেজাল্ট পাঠান" subtitle={`${schoolName || 'বিদ্যালয়'} · ${viewYear || ''} শিক্ষাবর্ষ`} icon={MessageSquare} />
-        <div className={`mt-4 grid gap-3 ${isSuperAdmin ? 'sm:grid-cols-2' : 'sm:grid-cols-1'}`}>
-          {isSuperAdmin && (
+        <div className={`mt-4 grid gap-3 ${canManageCentral ? 'sm:grid-cols-2' : 'sm:grid-cols-1'}`}>
+          {canManageCentral && (
             <StatCard label="কেন্দ্রীয় বান্ডেল (বাকি)" value={`${toBanglaNumber(central.balance)} SMS`} hint="এই বান্ডেল থেকেই কাটবে" icon={MessageSquare} />
           )}
           <StatCard label="এই মাসে পাঠানো" value={toBanglaNumber(usage.sent)} hint={`খরচ ৳${toBanglaNumber(usage.cost)} · ${toBanglaNumber(usage.failed)}টি ব্যর্থ`} icon={Send} />
@@ -562,14 +568,14 @@ export default function SmsPage() {
               )}
               {!balanceOk && centralReady && (
                 <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
-                  {isSuperAdmin
+                  {canManageCentral
                     ? `কেন্দ্রীয় বান্ডেলে ${toBanglaNumber(central.balance)} SMS আছে, দরকার ${toBanglaNumber(totalSegments)} — ব্যালেন্স বাড়ান।`
                     : `SMS ব্যালেন্স কম আছে — দরকার ${toBanglaNumber(totalSegments)} SMS। অ্যাডমিনের সাথে যোগাযোগ করুন।`}
                 </p>
               )}
               {!centralReady && (
                 <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs font-bold text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-                  {isSuperAdmin
+                  {canManageCentral
                     ? 'কেন্দ্রীয় বান্ডেল সেটআপ হয়নি — সেটিংসে Worker URL ও Shared Key দিন।'
                     : 'SMS এখনো চালু হয়নি — অ্যাডমিনের সাথে যোগাযোগ করুন।'}
                 </p>
@@ -613,8 +619,8 @@ export default function SmsPage() {
             <EmptyState icon={History} title="এখনো কোনো SMS পাঠানো হয়নি" message="পাঠান ট্যাব থেকে প্রথম SMS পাঠান।" />
           ) : (
             <div className="mt-4 overflow-x-auto">
-              <table className={`table-base ${isSuperAdmin ? 'min-w-[760px]' : 'min-w-[640px]'}`}>
-                <thead><tr><th>সময়</th><th>শিক্ষার্থী</th><th>নম্বর</th><th>প্রান্তিক</th>{isSuperAdmin && <th>প্রোভাইডার</th>}<th>অবস্থা</th><th>খরচ</th></tr></thead>
+              <table className={`table-base ${canManageCentral ? 'min-w-[760px]' : 'min-w-[640px]'}`}>
+                <thead><tr><th>সময়</th><th>শিক্ষার্থী</th><th>নম্বর</th><th>প্রান্তিক</th>{canManageCentral && <th>প্রোভাইডার</th>}<th>অবস্থা</th><th>খরচ</th></tr></thead>
                 <tbody>
                   {history.map((row) => (
                     <tr key={row.id}>
@@ -622,8 +628,8 @@ export default function SmsPage() {
                       <td className="font-bold">{row.studentName || '—'}</td>
                       <td>{row.to}</td>
                       <td>{termNameOf(row.termId)}</td>
-                      {isSuperAdmin && <td>{PROVIDER_LABELS[row.provider] || row.provider || '—'}</td>}
-                      <td>{row.status === 'sent' ? <Badge tone="green">পাঠানো হয়েছে</Badge> : <Badge tone="red">ব্যর্থ{isSuperAdmin && row.error ? ` — ${row.error}` : ''}</Badge>}</td>
+                      {canManageCentral && <td>{PROVIDER_LABELS[row.provider] || row.provider || '—'}</td>}
+                      <td>{row.status === 'sent' ? <Badge tone="green">পাঠানো হয়েছে</Badge> : <Badge tone="red">ব্যর্থ{canManageCentral && row.error ? ` — ${row.error}` : ''}</Badge>}</td>
                       <td>৳{toBanglaNumber(row.cost)} ({toBanglaNumber(row.segments)} ভাগ)</td>
                     </tr>
                   ))}
@@ -693,7 +699,7 @@ export default function SmsPage() {
           <CardHeader title="SMS সেটিংস" subtitle="কেন্দ্রীয় বাল্ক SMS সেটআপ" />
           <div className="mt-4">
             <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
-                <p className="font-extrabold">কেন্দ্রীয় বান্ডেল সেটআপ (সুপার অ্যাডমিন)</p>
+                <p className="font-extrabold">কেন্দ্রীয় বান্ডেল সেটআপ (প্ল্যাটফর্ম অ্যাডমিন)</p>
                 <p className="mt-1 text-xs text-slate-500">Cloudflare Worker-এর ঠিকানা ও Shared Key দিন — সব স্কুল এই এক প্যাকেজ থেকে পাঠাবে, স্কুলের কোনো সেটআপ লাগবে না। BulkSMSBD API Key এখানে নয় — শুধু Cloudflare Worker-এর Secret-এ থাকবে।</p>
                 <div className="mt-4">
                   <p className="text-sm font-extrabold text-slate-700 dark:text-slate-200">সেটআপের ধাপ (একটা একটা করে শেষ করুন)</p>
