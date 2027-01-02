@@ -13,7 +13,7 @@ import GridPinnedBar from './GridPinnedBar.jsx';
  *
  * Column order is GROUPED, not per-subject interleaved:
  *   শিক্ষার্থী │ গাঠনিক মূল্যায়ন (সব বিষয়) │ সামষ্টিক মূল্যায়ন (সব বিষয়) │
- *   একক নম্বর │ মোট │ GPA │ গ্রেড │ মেধাক্রম │ নতুন রোল
+ *   একক নম্বর │ গাঠনিক মোট │ সামষ্টিক মোট │ মোট │ GPA │ গ্রেড │ মেধাক্রম │ নতুন রোল
  *
  * Each group carries its own header tint and cell tint (sky = গাঠনিক, violet = সামষ্টিক,
  * slate = একক, emerald = ফলাফল তৈরি) so a teacher can tell the groups apart at a glance.
@@ -57,8 +57,13 @@ import GridPinnedBar from './GridPinnedBar.jsx';
  *   তার সামষ্টিক → পরের শিক্ষার্থীর গাঠনিক → সামষ্টিক … এক বিষয় ধরে নিচে;
  *   বিষয় শেষ হলে পরের বিষয়ের প্রথম শিক্ষার্থী থেকে। এই দিক বাছলেই টিক
  *   নিজে বসে; টিক তুললে দিক নিচে-তে ফিরে যায়।
- * • নিচে নামার সময় পরের শিক্ষার্থীর রো আগেই দেখা যায় (scroll-ahead):
- *   ফোকাসের রো কখনো পর্দার একদম নিচের কিনারায় আটকে থাকে না।
+ * • অটো এগিয়ে নিচের রোতে গেলে (নিচে / বিষয় ধরে / ডানে ঘুরে পরের জন)
+ *   টাইপের রোটি উপরে উঠে আসে: পিনড হেডারের ঠিক নিচে আগের একটা রো,
+ *   তার নিচে টাইপের রো — ফলে নিচের সব আসন্ন রো দেখা যায়। প্রথম/দ্বিতীয়
+ *   রোতে জোর করে স্ক্রল হয় না; শেষের দিকে বাকি সব রো এমনিতেই দেখা
+ *   গেলে স্ক্রল থেমে যায়। মাউস ক্লিকে স্ক্রল টানা হয় না। ArrowDown/
+ *   Enter-এ নিচে নামলেও একই নিয়ম। মোবাইল কার্ড পর্দার চেয়ে লম্বা হলে
+ *   আগের কার্ড পুরো রাখা যায় না — তখন টাইপের কার্ডটাই উপরে বসে।
  * • টেবিলের শেষে মাপা অতিরিক্ত স্ক্রল-জায়গা থাকে, যাতে উপরের স্ক্রল বার
  *   একদম শেষে টানলে শেষ নম্বর কলামটি আটকে-থাকা শিক্ষার্থী কলামের ঠিক
  *   পাশে এসে দাঁড়ায় — নাম দেখে শেষ বিষয়ের নম্বর দেওয়া যায়।
@@ -70,7 +75,29 @@ import GridPinnedBar from './GridPinnedBar.jsx';
  */
 const cellKey = (studentId, fieldKey) => `${studentId}:${fieldKey}`;
 
-const fieldLimit = (field) => (Number(field?.max) > 0 ? Number(field.max) : 100);
+// পূর্ণমান ০-ও বৈধ (গাঠনিক ০+সামষ্টিক ১০০) — ০-কে ১০০ ধরা যাবে না,
+// নইলে হেডারে (১০০) দেখাত আর ০-পূর্ণমানের ঘরে নম্বর বসালেও লাল হতো না।
+const fieldLimit = (field) => {
+  const max = Number(field?.max);
+  return Number.isFinite(max) && max >= 0 ? max : 100;
+};
+
+/**
+ * গাঠনিক মোট / সামষ্টিক মোট of one result — engine totals when present,
+ * else summed from the per-subject components (split subjects only; একক
+ * নম্বর কোনোটাতেই পড়ে না). Blank component = ০, exactly like মোট.
+ */
+const componentTotalsOf = (result) => {
+  if (Number.isFinite(Number(result?.formativeTotal)) && result?.formativeTotal != null
+    && Number.isFinite(Number(result?.summativeTotal)) && result?.summativeTotal != null) {
+    return { formative: result.formativeTotal, summative: result.summativeTotal };
+  }
+  const subjects = Array.isArray(result?.subjects) ? result.subjects : [];
+  return {
+    formative: Math.round(subjects.reduce((sum, item) => sum + (Number(item?.formative) || 0), 0) * 100) / 100,
+    summative: Math.round(subjects.reduce((sum, item) => sum + (Number(item?.summative) || 0), 0) * 100) / 100,
+  };
+};
 
 /** Value as shown inside an input (blank stays blank — never `undefined`). */
 // The value a cell SHOWS: always Bangla digits ("50" -> "৫০"). The stored
@@ -118,14 +145,14 @@ const GROUP_STYLE = {
     label: 'একক নম্বর',
     hint: 'বিভাজন ছাড়া বিষয়',
   },
-  /** ফলাফল তৈরি — the trailing মোট / GPA / গ্রেড / মেধাক্রম / নতুন রোল / মন্তব্য columns. */
+  /** ফলাফল তৈরি — trailing গাঠনিক মোট / সামষ্টিক মোট / মোট / GPA / গ্রেড / মেধাক্রম / নতুন রোল / মন্তব্য. */
   result: {
     head: 'mark-group-head-result',
     cell: 'mark-group-cell-result',
     input: 'mark-cell-single',
     edge: 'border-l-2 border-l-emerald-400 dark:border-l-emerald-600',
     label: 'ফলাফল তৈরি',
-    hint: 'মোট · GPA · গ্রেড · মেধাক্রম',
+    hint: 'গাঠনিক মোট · সামষ্টিক মোট · মোট · GPA · গ্রেড · মেধাক্রম',
   },
 };
 
@@ -491,6 +518,119 @@ export default function SpreadsheetMarksGrid({
   const visibleInputs = useCallback(() => [...(rootRef.current?.querySelectorAll('input[data-grid]') ?? [])]
     .filter((input) => input.offsetParent !== null), []);
 
+  /**
+   * পিনড হেডার এলাকার নিচের কিনারা (viewport px) — টাইপের রো এর নিচে
+   * বসবে, ঢাকা পড়বে না। হিসাব: টপবার + গ্রুপ হেডার সারি + সাবজেক্ট
+   * সারি + স্ক্রল-বার/ইঙ্গিতের ফালি (~৩৩px)। পিনড বার আংশিক দেখালেও
+   * (শুধু ট্যাব, সাবজেক্ট সারি এখনো আসেনি) পুরো হিসাবটাই ধরা হয় —
+   * নইলে সাবজেক্ট সারি এসে রো ঢেকে দিত। বার পুরো দেখালে তার আসল
+   * মাপের সঙ্গে যেটা বড় সেটাই। মোবাইলে পিনড বার নেই — শুধু টপবার।
+   */
+  const pinnedAnchorTop = useCallback(() => {
+    const topbar = document.querySelector('.app-topbar');
+    const headerRow = headerRowRef.current;
+    const isDesktopTable = Boolean(headerRow && headerRow.offsetParent !== null);
+    const topbarHeight = topbar
+      ? topbar.getBoundingClientRect().height
+      : (isDesktopTable ? 64 : 0);
+    if (!isDesktopTable) return topbarHeight;
+    const headerHeight = headerRow.getBoundingClientRect().height;
+    const subjectHeight = subjectRowRef.current?.getBoundingClientRect().height ?? 0;
+    const estimated = topbarHeight + headerHeight + subjectHeight + 33;
+    const pinned = rootRef.current?.querySelector('[data-grid-pinned-bar="true"]');
+    const pinnedRect = pinned?.getBoundingClientRect();
+    const actual = pinnedRect && pinnedRect.height > 0 ? pinnedRect.bottom : 0;
+    return Math.max(estimated, actual);
+  }, []);
+
+  /**
+   * Scroll-ahead (একই রোতে এগোলে / উপরে ফিরলে / প্রথম-দ্বিতীয় রোতে):
+   * ফোকাসের রো-র নিচে অন্তত পরের শিক্ষার্থীর রোটা পুরো দেখা যেতে হবে —
+   * চলতি রো পর্দার একদম নিচের কিনারায় আটকে থাকে না। তবে স্ক্রল কখনো
+   * টাইপের ঘরটাকেই পর্দার বাইরে ঠেলবে না (মোবাইলের লম্বা কার্ডে
+   * পরের কার্ড পুরো দেখাতে গেলে ঠিক সেটাই হতো)।
+   * পেজ স্ক্রলই এখানে উল্লম্ব স্ক্রল (ডেস্কটপ টেবিল/মোবাইল কার্ড দুটোই)।
+   */
+  const scrollAhead = useCallback((input) => {
+    const rowEl = input?.closest?.('[data-grid-row]');
+    if (!rowEl) return;
+    const nextRow = rowEl.nextElementSibling;
+    const anchor = nextRow ?? rowEl;
+    const rect = anchor.getBoundingClientRect();
+    const overflow = rect.bottom - window.innerHeight;
+    if (overflow <= 0) return;
+    const maxScroll = input.getBoundingClientRect().top - (pinnedAnchorTop() + 2);
+    const scroll = Math.min(overflow + 8, Math.max(0, maxScroll));
+    if (scroll > 0) window.scrollBy({ top: scroll, behavior: 'instant' });
+  }, [pinnedAnchorTop]);
+
+  /**
+   * নিচের রোতে অটো এগোলে টাইপের রো উপরে তোলা (গোলামের নিয়ম,
+   * ২০২৭-০১-০২): পিনড হেডারের ঠিক নিচে আগের ঠিক একটা শিক্ষার্থীর রো,
+   * তার নিচে টাইপের রো — নিচের সব আসন্ন রো দেখা যায়।
+   * • প্রথম/দ্বিতীয় রোতে জোর করে স্ক্রল নয় (শুধু scroll-ahead)।
+   * • বাকি সব রো এমনিতেই পর্দায় থাকলে (শেষের দিকে / ছোট ক্লাস)
+   *   স্ক্রল থেমে যায় — অযথা টানাটানি নয়।
+   * • মোবাইল কার্ড এত লম্বা যে আগের কার্ড পুরো + টাইপের ঘর একসঙ্গে
+   *   ধরে না — তখন টাইপের কার্ডের মাথা টপবারের নিচে বসে (আগের
+   *   কার্ডের শুধু তলা দেখা যায়, এটাই সীমা)।
+   * মাউস ক্লিকে এই ফাংশন ডাকা হয় না — ক্লিকে স্ক্রল টানা হয় না।
+   * স্ক্রলের পর পিনড বার এসে/বদলে জায়গা নড়লে পরের ফ্রেমে একবার
+   * মিলিয়ে নেওয়া হয় (ফোকাস তখনো ওই ঘরেই থাকলে)।
+   */
+  const positionRowNearTop = useCallback((input) => {
+    const rowEl = input?.closest?.('[data-grid-row]');
+    if (!rowEl) return;
+    // আগের শিক্ষার্থীর রো (মাঝে সেকশন হেডার থাকলেও পেরিয়ে খোঁজে)।
+    let prevRow = rowEl.previousElementSibling;
+    while (prevRow && !prevRow.hasAttribute('data-grid-row')) {
+      prevRow = prevRow.previousElementSibling;
+    }
+    if (!prevRow) { scrollAhead(input); return; }
+    // কত নম্বর রো (০-ভিত্তিক) — প্রথম/দ্বিতীয় রোতে জোর স্ক্রল নয়।
+    let rowIndex = 0;
+    for (let el = rowEl.previousElementSibling; el; el = el.previousElementSibling) {
+      if (el.hasAttribute('data-grid-row')) rowIndex += 1;
+    }
+    if (rowIndex < 2) { scrollAhead(input); return; }
+    let lastRow = rowEl;
+    for (let el = rowEl.nextElementSibling; el; el = el.nextElementSibling) {
+      if (el.hasAttribute('data-grid-row')) lastRow = el;
+    }
+    const GAP = 2;
+    const applyPosition = () => {
+      const anchorTop = pinnedAnchorTop();
+      const prevRect = prevRow.getBoundingClientRect();
+      const rowRect = rowEl.getBoundingClientRect();
+      // শেষ রো পর্যন্ত সব দেখা যাচ্ছে আর উপরে এক রো আছেই — থামো।
+      if (lastRow.getBoundingClientRect().bottom <= window.innerHeight
+        && prevRect.top >= anchorTop - 1
+        && rowRect.bottom <= window.innerHeight) return;
+      const inputRect = input.getBoundingClientRect();
+      // আগের রো পুরো + টাইপের ঘর পর্দায় ধরে কি না (মোবাইল কার্ডে ধরে না)।
+      const inputBottomInRow = inputRect.bottom - rowRect.top;
+      const fitsPrevRow = prevRect.height + inputBottomInRow + GAP
+        <= window.innerHeight - anchorTop;
+      const desiredTop = anchorTop + GAP;
+      const delta = fitsPrevRow
+        ? prevRect.top - desiredTop
+        : rowRect.top - desiredTop;
+      if (Math.abs(delta) > 2) window.scrollBy({ top: delta, behavior: 'instant' });
+      // নিরাপত্তা: টাইপের ঘর যেন পিনড হেডারের নিচে ঢাকা না পড়ে,
+      // পর্দার নিচ দিয়েও বেরিয়ে না যায়।
+      const after = input.getBoundingClientRect();
+      if (after.bottom > window.innerHeight - 4) {
+        window.scrollBy({ top: after.bottom - (window.innerHeight - 4), behavior: 'instant' });
+      } else if (after.top < anchorTop + 2) {
+        window.scrollBy({ top: after.top - (anchorTop + 2), behavior: 'instant' });
+      }
+    };
+    applyPosition();
+    requestAnimationFrame(() => {
+      if (document.activeElement === input) applyPosition();
+    });
+  }, [pinnedAnchorTop, scrollAhead]);
+
   /** Arrow/Tab/Enter navigation over the whole grid (row-major, Excel-like). */
   const move = useCallback((event) => {
     const { key } = event;
@@ -507,26 +647,17 @@ export default function SpreadsheetMarksGrid({
     else if (key === 'Enter') delta = event.shiftKey ? -width : width;
     else if (key === 'Tab') delta = event.shiftKey ? -1 : 1;
     event.preventDefault();
-    const target = inputs[Math.max(0, Math.min(inputs.length - 1, index + delta))];
+    const targetIndex = Math.max(0, Math.min(inputs.length - 1, index + delta));
+    const target = inputs[targetIndex];
     target?.focus?.();
     target?.select?.();
-  }, [displayColumns.length, visibleInputs]);
-
-  /**
-   * Scroll-ahead: ফোকাসের রো-র নিচে অন্তত পরের শিক্ষার্থীর রোটা পুরো
-   * দেখা যেতে হবে — টাইপ করতে করতে নিচে নামলে পরের জন কে সেটা আগেই
-   * বোঝা যায়, চলতি রো পর্দার একদম নিচের কিনারায় আটকে থাকে না।
-   * পেজ স্ক্রলই এখানে উল্লম্ব স্ক্রল (ডেস্কটপ টেবিল/মোবাইল কার্ড দুটোই)।
-   */
-  const scrollAhead = useCallback((input) => {
-    const rowEl = input?.closest?.('[data-grid-row]');
-    if (!rowEl) return;
-    const nextRow = rowEl.nextElementSibling;
-    const anchor = nextRow ?? rowEl;
-    const rect = anchor.getBoundingClientRect();
-    const overflow = rect.bottom - window.innerHeight;
-    if (overflow > 0) window.scrollBy({ top: overflow + 8, behavior: 'instant' });
-  }, []);
+    // ArrowDown/Enter-এ নিচের রোতে নামলে অটো-এগোনোর একই নিয়ম:
+    // টাইপের রো উপরে, উপরে একটা রো। বাকি দিকে স্ক্রল টানা হয় না।
+    if (target && Math.floor(targetIndex / width) > Math.floor(index / width)
+      && (key === 'ArrowDown' || key === 'Enter')) {
+      positionRowNearTop(target);
+    }
+  }, [displayColumns.length, positionRowNearTop, visibleInputs]);
 
   /**
    * অটো এগিয়ে যাওয়া — চলতি ঘর থেকে নির্দিষ্ট দিকে পরের সম্পাদনযোগ্য
@@ -604,9 +735,14 @@ export default function SpreadsheetMarksGrid({
     if (target) {
       target.focus();
       target.select?.();
-      scrollAhead(target);
+      // নিচের রোতে গেলে (নিচে / বিষয় ধরে পরের জন / ডানে ঘুরে পরের জন)
+      // টাইপের রো উপরে ওঠে, উপরে একটা রো থাকে; একই রোতে বা উপরে
+      // ফিরলে (বিষয় শেষে প্রথম জন) আগের হালকা scroll-ahead-ই থাকে।
+      const targetRow = Math.floor(inputs.indexOf(target) / width);
+      if (targetRow > row) positionRowNearTop(target);
+      else scrollAhead(target);
     }
-  }, [autoDirection, displayColumns, pairedLayout, scrollAhead, subjectColumns, visibleInputs]);
+  }, [autoDirection, displayColumns, pairedLayout, positionRowNearTop, scrollAhead, subjectColumns, visibleInputs]);
 
   /**
    * ঘরে লেখা — আগের মতোই ড্রাফট বসে; সঙ্গে অটো-এগিয়ে-যাওয়ার ডিজিট
@@ -777,8 +913,8 @@ export default function SpreadsheetMarksGrid({
     [columnGroups],
   );
 
-  /** Trailing result columns (মোট … মন্তব্য) — the ফলাফল তৈরি section. */
-  const resultColumnCount = 4 + (showNewRoll ? 1 : 0) + 1;
+  /** Trailing result columns (গাঠনিক মোট … মন্তব্য) — the ফলাফল তৈরি section. */
+  const resultColumnCount = 6 + (showNewRoll ? 1 : 0) + 1;
 
   /**
    * Section tabs for the pinned bar — same order as the in-table group header row.
@@ -830,7 +966,9 @@ export default function SpreadsheetMarksGrid({
       };
     });
     const resultCells = [
-      { key: 'subject-result-total', label: 'মোট', sub: '', className: clsx(GROUP_STYLE.result.cell, GROUP_STYLE.result.edge) },
+      { key: 'subject-result-formative-total', label: 'গাঠনিক মোট', sub: '', className: clsx(GROUP_STYLE.result.cell, GROUP_STYLE.result.edge) },
+      { key: 'subject-result-summative-total', label: 'সামষ্টিক মোট', sub: '', className: GROUP_STYLE.result.cell },
+      { key: 'subject-result-total', label: 'মোট', sub: '', className: GROUP_STYLE.result.cell },
       { key: 'subject-result-gpa', label: 'GPA', sub: '', className: GROUP_STYLE.result.cell },
       { key: 'subject-result-grade', label: 'গ্রেড', sub: '', className: GROUP_STYLE.result.cell },
       { key: 'subject-result-merit', label: 'মেধাক্রম', sub: '', className: GROUP_STYLE.result.cell },
@@ -952,10 +1090,10 @@ export default function SpreadsheetMarksGrid({
   return (
     <div ref={rootRef} className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-700">
       {onSortModeChange || canPair || !disabled ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 dark:border-slate-800">
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-slate-100 px-2.5 py-1.5 dark:border-slate-800">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-slate-500" title="তীরচিহ্ন / Tab / Enter দিয়ে ঘর বদলান · খালি ঘর ০ হিসেবে গণ্য হবে">
             <Info size={12} aria-hidden="true" />
-            তীরচিহ্ন / Tab / Enter দিয়ে ঘর বদলান · খালি ঘর ০ হিসেবে গণ্য হবে
+            তীরচিহ্ন / Tab / Enter · খালি ঘর ০
             {saving ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-2 py-0.5 font-bold text-brand-700 dark:bg-brand-900/40 dark:text-brand-200">
                 <Spinner size="xs" tone="brand" label="নম্বর সংরক্ষণ হচ্ছে…" /> সংরক্ষণ হচ্ছে…
@@ -965,6 +1103,13 @@ export default function SpreadsheetMarksGrid({
                 <CheckCircle2 size={12} aria-hidden="true" /> সংরক্ষণ হয়েছে
               </span>
             ) : null}
+            {/* Group legend একই সারিতে — আলাদা সারি লাগে না */}
+            {activeGroups.map((groupKey) => (
+              <span key={groupKey} className={clsx('badge border px-2 py-0 text-[10px]', GROUP_STYLE[groupKey].head)}>
+                {GROUP_STYLE[groupKey].label}
+                <span className="font-normal opacity-80">· {toBanglaNumber(columnGroups[groupKey].length)} কলাম</span>
+              </span>
+            ))}
           </p>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             {canPair ? (
@@ -990,7 +1135,7 @@ export default function SpreadsheetMarksGrid({
                 <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                   অটো এগিয়ে যান
                   <select
-                    className="input-base w-28 py-1 text-xs"
+                    className="input-base h-8 w-[6.75rem] rounded-lg px-2 py-0 text-xs"
                     value={autoDirection}
                     onChange={(event) => {
                       setAutoDirection(event.target.value);
@@ -1008,7 +1153,7 @@ export default function SpreadsheetMarksGrid({
                 </label>
                 <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                   <select
-                    className="input-base w-24 py-1 text-xs"
+                    className="input-base h-8 w-[5.75rem] rounded-lg px-2 py-0 text-xs"
                     value={autoDigits}
                     onChange={(event) => setAutoDigits(Number(event.target.value))}
                     aria-label="অটো এগিয়ে যাওয়ার ডিজিট সংখ্যা"
@@ -1026,7 +1171,7 @@ export default function SpreadsheetMarksGrid({
           <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
             <ArrowDownUp size={13} aria-hidden="true" /> ক্রম
             <select
-              className="input-base w-36 py-1 text-xs"
+              className="input-base h-8 w-32 rounded-lg px-2 py-0 text-xs"
               value={sortMode}
               onChange={(event) => onSortModeChange(event.target.value)}
               aria-label="সাজানোর ক্রম"
@@ -1041,8 +1186,8 @@ export default function SpreadsheetMarksGrid({
       ) : null}
 
       {/* Group legend: which tint belongs to which evaluation group. */}
-      {activeGroups.length ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-2 dark:border-slate-800">
+      {activeGroups.length && !(onSortModeChange || canPair || !disabled) ? (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-2.5 py-1.5 dark:border-slate-800">
           {activeGroups.map((groupKey) => (
             <span key={groupKey} className={clsx('badge border', GROUP_STYLE[groupKey].head)}>
               {GROUP_STYLE[groupKey].label}
@@ -1120,7 +1265,9 @@ export default function SpreadsheetMarksGrid({
                   </th>
                 );
               })}
-              <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell, GROUP_STYLE.result.edge)}>মোট</th>
+              <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell, GROUP_STYLE.result.edge)}>গাঠনিক মোট</th>
+              <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell)}>সামষ্টিক মোট</th>
+              <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell)}>মোট</th>
               <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell)}>GPA</th>
               <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell)}>গ্রেড</th>
               <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell)}>মেধাক্রম</th>
@@ -1183,7 +1330,9 @@ export default function SpreadsheetMarksGrid({
                       </td>
                     );
                   })}
-                  <td className={clsx('font-bold', GROUP_STYLE.result.cell, GROUP_STYLE.result.edge)}>{toBanglaNumber(result?.totalMarks ?? 0)}</td>
+                  <td data-component-total="formative" className={clsx('font-semibold', GROUP_STYLE.result.cell, GROUP_STYLE.result.edge)}>{toBanglaNumber(componentTotalsOf(result).formative)}</td>
+                  <td data-component-total="summative" className={clsx('font-semibold', GROUP_STYLE.result.cell)}>{toBanglaNumber(componentTotalsOf(result).summative)}</td>
+                  <td className={clsx('font-bold', GROUP_STYLE.result.cell)}>{toBanglaNumber(result?.totalMarks ?? 0)}</td>
                   <td className={GROUP_STYLE.result.cell}>{result?.gpa == null ? '—' : formatBanglaDecimal(result.gpa, 2)}</td>
                   <td className={GROUP_STYLE.result.cell}>
                     <button
@@ -1324,7 +1473,9 @@ export default function SpreadsheetMarksGrid({
                 ))}
               </div>
               <div className={clsx('mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300', GROUP_STYLE.result.cell)}>
-                <span>মোট {toBanglaNumber(result?.totalMarks ?? 0)}</span>
+                <span>গাঠনিক মোট {toBanglaNumber(componentTotalsOf(result).formative)}</span>
+                <span>· সামষ্টিক মোট {toBanglaNumber(componentTotalsOf(result).summative)}</span>
+                <span>· মোট {toBanglaNumber(result?.totalMarks ?? 0)}</span>
                 <span>· GPA {result?.gpa == null ? '—' : formatBanglaDecimal(result.gpa, 2)}</span>
                 <span>· মেধাক্রম {toBanglaNumber(result?.hasAnyMark ? rankRow?.position ?? '—' : '—')}</span>
                 {showNewRoll ? (

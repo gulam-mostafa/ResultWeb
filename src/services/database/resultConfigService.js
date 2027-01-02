@@ -111,6 +111,13 @@ export async function saveClassResultConfig(reference, year, classId, config) {
   const yearKey = normalizeSessionYear(year);
   if (!yearKey || !classId) return { synced: false };
   const safe = normalizeResultConfig(config, classId);
+  // দুটোই ০ (গাঠনিক+সামষ্টিক) কোনো পথেই সংরক্ষণ নয় — মোডাল আগেই আটকায়,
+  // এটা অন্য কলার/পুরনো ক্লায়েন্টের জন্য দ্বিতীয় দেয়াল। একদিক ০ চলবে।
+  if (safe.subjects.some((subject) => subject.split
+    && !(Number(subject.formativeFull) > 0)
+    && !(Number(subject.summativeFull) > 0))) {
+    return { synced: false, reason: 'both-zero' };
+  }
   if (yearKey) await ensureSchoolYear(reference, yearKey);
   const row = cleanForCloud({
     classId,

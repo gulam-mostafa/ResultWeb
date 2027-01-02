@@ -149,7 +149,10 @@ export function applyScaleToMark(current, typedPercent) {
 export function applyDeltaToCell(current, delta, full) {
   const base = toActivityMark(current) ?? 0;
   const step = Number(delta) || 0;
-  const max = Number(full) > 0 ? Number(full) : Infinity;
+  // পূর্ণমান ০ হলে ক্যাপও ০ (গাঠনিক ০-এর বিষয়ে অ্যাক্টিভিটি নম্বর বাড়বে না);
+  // পূর্ণমান জানা না থাকলেই কেবল ক্যাপ নেই।
+  const fullNumber = Number(full);
+  const max = Number.isFinite(fullNumber) && fullNumber >= 0 ? fullNumber : Infinity;
   return round2(Math.min(Math.max(base + step, 0), max));
 }
 

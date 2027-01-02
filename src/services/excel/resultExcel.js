@@ -19,8 +19,9 @@
  * row 10+: one row per pupil — শাখা ক first, then খ, then গ, roll inside each শাখা
  * ```
  *
- * The download is built with ExcelJS (real formatting: title, bold header with a
- * fill, frozen panes, borders, mark cells highlighted) and loaded on demand, so
+ * The download is built with ExcelJS (real formatting: title, bold header,
+ * frozen panes, borders — NO colouring/fills anywhere, গোলামের নিয়ম
+ * ২০২৭-০১-০২: কোনো এক্সেল ফাইলে কালারিং থাকবে না) and loaded on demand, so
  * the main bundle stays small. Upload parsing still uses SheetJS (`xlsx`) — it
  * reads ExcelJS files fine — and stays STRICT: every sheet is validated against
  * its own class spec (sheet name, meta, headers, pupil rows in exact order) and
@@ -144,6 +145,9 @@ export function templateSpec({ schoolProfile, classId, year, tabId, config, stud
 
 /** The marks a pupil already has for the active tab (so web entry survives a trip to Excel). */
 const currentCellValues = (marks, studentId, field, tab) => {
+  // পূর্ণমান ০-এর কলামে পুরনো নম্বর বসালে ফাইলটা আপলোডেই আটকে যেত
+  // (সীমা ০–০) — ওই ঘর ফাঁকা থাকে, হিসাবেও ওই নম্বর ধরা হয় না।
+  if (Number(field?.max) === 0) return null;
   const studentMarks = marks?.[studentId] ?? {};
   if (tab.termId) return toMark(studentMarks?.[field.key]?.[tab.termId]);
   // Consolidated tab: the weighted figure is derived, so the sheet shows the mean of
@@ -171,45 +175,16 @@ export const columnLetter = (index) => {
   return letter;
 };
 
-export const THIN_BORDER = {
-  top: { style: 'thin', color: { argb: 'FFD1D5DB' } },
-  left: { style: 'thin', color: { argb: 'FFD1D5DB' } },
-  bottom: { style: 'thin', color: { argb: 'FFD1D5DB' } },
-  right: { style: 'thin', color: { argb: 'FFD1D5DB' } },
-};
-export const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
-export const MARK_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFDE7' } };
-export const DERIVED_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
-export const BAND_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
-
 /**
- * ৫b ব্যাচের ওয়েব গ্রিডের রং (Tailwind) — এক্সেল শিটেও একই রং, যাতে
- * গাঠনিক/সামষ্টিক চোখেই আলাদা বোঝা যায়। হেডার গাঢ় টিন্ট, নম্বরের সেল
- * খুব হালকা টিন্ট; একক (split নয়) বিষয়ের জন্য নিরপেক্ষ স্লেট।
+ * বর্ডার — রঙ ছাড়া (শুধু style; কোনো এক্সেল ফাইলে কালারিং নয়,
+ * গোলামের নিয়ম ২০২৭-০১-০২)। Fill/font-colour/tab-colour কোথাও নেই।
  */
-export const FORMATIVE_HEAD_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE0F2FE' } }; // sky-100
-export const SUMMATIVE_HEAD_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEDE9FE' } }; // violet-100
-export const SINGLE_HEAD_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } }; // slate-100
-export const FORMATIVE_CELL_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0F9FF' } }; // sky-50
-export const SUMMATIVE_CELL_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F3FF' } }; // violet-50
-export const SINGLE_CELL_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } }; // slate-50
-/** হালকা টিন্টের হেডারে গাঢ় লেখা (সাদা লেখা পড়া যেত না)। */
-export const FORMATIVE_HEAD_FONT = { bold: true, size: 11, color: { argb: 'FF0C4A6E' } }; // sky-900
-export const SUMMATIVE_HEAD_FONT = { bold: true, size: 11, color: { argb: 'FF4C1D95' } }; // violet-900
-export const SINGLE_HEAD_FONT = { bold: true, size: 11, color: { argb: 'FF334155' } }; // slate-700
-/** গাঠনিক/সামষ্টিকের মাঝের ভাগ-রেখা — মাঝারি, নরম বেগুনি (গ্রিডের violet-400)। */
-export const DIVIDER_BORDER_COLOR = { argb: 'FFA78BFA' }; // violet-400
-
-/** গাঠনিক/সামষ্টিক/একক — কম্পোনেন্ট অনুযায়ী হেডার ও সেলের রং। */
-export function markComponentStyle(component) {
-  if (component === 'formative') {
-    return { headFill: FORMATIVE_HEAD_FILL, headFont: FORMATIVE_HEAD_FONT, cellFill: FORMATIVE_CELL_FILL };
-  }
-  if (component === 'summative') {
-    return { headFill: SUMMATIVE_HEAD_FILL, headFont: SUMMATIVE_HEAD_FONT, cellFill: SUMMATIVE_CELL_FILL };
-  }
-  return { headFill: SINGLE_HEAD_FILL, headFont: SINGLE_HEAD_FONT, cellFill: SINGLE_CELL_FILL };
-}
+export const THIN_BORDER = {
+  top: { style: 'thin' },
+  left: { style: 'thin' },
+  bottom: { style: 'thin' },
+  right: { style: 'thin' },
+};
 
 /**
  * এক সারির (এক শিক্ষার্থীর) মোট/GPA/গ্রেডের Excel ফর্মুলা — অ্যাপের ইঞ্জিনের
@@ -270,9 +245,7 @@ const addClassSheet = async (workbook, spec, marks = {}, computed = {}) => {
   const tab = tabById(spec.tabId);
   const columnCount = spec.headers.length;
   const lastLetter = columnLetter(columnCount - 1);
-  const sheet = workbook.addWorksheet(spec.className, {
-    properties: { tabColor: { argb: 'FF0F766E' } },
-  });
+  const sheet = workbook.addWorksheet(spec.className);
 
   sheet.columns = [
     { width: 8 }, // রোল
@@ -287,12 +260,12 @@ const addClassSheet = async (workbook, spec, marks = {}, computed = {}) => {
 
   // Row 1 — template stamp + school name as the visible title.
   sheet.getCell('A1').value = TEMPLATE_MAGIC;
-  sheet.getCell('A1').font = { size: 9, italic: true, color: { argb: 'FF94A3B8' } };
+  sheet.getCell('A1').font = { size: 9, italic: true };
   if (spec.schoolName) {
     sheet.mergeCells(`B1:${lastLetter}1`);
     const title = sheet.getCell('B1');
     title.value = spec.schoolName;
-    title.font = { size: 13, bold: true, color: { argb: 'FF0F766E' } };
+    title.font = { size: 13, bold: true };
     title.alignment = { horizontal: 'left', vertical: 'middle' };
   }
   sheet.getRow(1).height = 20;
@@ -314,28 +287,20 @@ const addClassSheet = async (workbook, spec, marks = {}, computed = {}) => {
   const numSummative = spec.fields.filter((field) => field.component === 'summative').length;
   const firstSummativeCol = numFormative > 0 && numSummative > 0 ? 4 + numFormative : -1;
   const borderFor = (colIndex) => (colIndex === firstSummativeCol
-    ? { ...THIN_BORDER, left: { style: 'medium', color: DIVIDER_BORDER_COLOR } }
+    ? { ...THIN_BORDER, left: { style: 'medium' } }
     : THIN_BORDER);
   // বার্ষিক ফলাফল ট্যাবে সেলগুলো ওজনযুক্ত ফলাফল দেখায় (ইনপুট নয়) — সেখানে
   // কোনো সেলই এডিট করা যাবে না; প্রান্তিক ট্যাবে শুধু নম্বরের সেল এডিট করা যায়।
   const isConsolidated = tab.id === 'consolidated';
 
-  // Row 9 — header: পরিচয়/হিসাবের কলাম আগের মতো সবুজ; বিষয়ের কলামে
-  // কম্পোনেন্টের রং (গাঠনিক আকাশি, সামষ্টিক বেগুনি, একক স্লেট)।
+  // Row 9 — header: সব কলামেই শুধু বোল্ড লেখা, কোনো রঙ/ফিল নেই।
   const headerRow = sheet.getRow(HEADER_ROW_INDEX + 1);
   spec.headers.forEach((header, index) => {
     const cell = headerRow.getCell(index + 1);
     cell.value = header;
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     cell.border = borderFor(index);
-    if (index >= 4 && index < 4 + spec.fields.length) {
-      const style = markComponentStyle(spec.fields[index - 4].component);
-      cell.fill = style.headFill;
-      cell.font = style.headFont;
-    } else {
-      cell.font = { bold: true, size: 11, color: { argb: 'FFFFFFFF' } };
-      cell.fill = HEADER_FILL;
-    }
+    cell.font = { bold: true, size: 11 };
   });
   headerRow.height = 30;
 
@@ -375,20 +340,16 @@ const addClassSheet = async (workbook, spec, marks = {}, computed = {}) => {
       cell.font = { size: 11 };
       if (colIndex === 0 || colIndex === 1) cell.alignment = { horizontal: 'center' };
       if (colIndex === 3) cell.font = { size: 11, bold: true };
-      // নম্বরের সেল: কম্পোনেন্টের রং; প্রান্তিক ট্যাবে শুধু এই সেলগুলোই
+      // নম্বরের সেল: কোনো রঙ নেই; প্রান্তিক ট্যাবে শুধু এই সেলগুলোই
       // আনলকড (এডিট করা যায়) — বাকি সব সেল শিট প্রটেকশনে লকড থাকে।
       if (colIndex >= 4 && colIndex < 4 + spec.fields.length) {
-        cell.fill = markComponentStyle(spec.fields[colIndex - 4].component).cellFill;
         cell.alignment = { horizontal: 'center' };
         if (!isConsolidated) cell.protection = { locked: false };
       } else if (colIndex >= 4 + spec.fields.length) {
-        // হিসাবের কলাম (মোট/GPA/গ্রেড) — লকড, ধূসর; GPA দুই দশমিক দেখায়।
-        cell.fill = DERIVED_FILL;
+        // হিসাবের কলাম (মোট/GPA/গ্রেড) — লকড; GPA দুই দশমিক দেখায়।
         cell.alignment = { horizontal: 'center' };
         if (colIndex === 4 + spec.fields.length) cell.font = { size: 11, bold: true };
         if (formulas && colIndex === 5 + spec.fields.length) cell.numFmt = '0.00';
-      } else if (index % 2 === 1) {
-        cell.fill = BAND_FILL;
       }
     });
     row.height = 19;
@@ -396,15 +357,15 @@ const addClassSheet = async (workbook, spec, marks = {}, computed = {}) => {
 
   // Header + first 4 columns stay put while the teacher scrolls the marks.
   sheet.views = [{ state: 'frozen', xSplit: 4, ySplit: HEADER_ROW_INDEX + 1 }];
-  sheet.autoFilter = { from: `A${HEADER_ROW_INDEX + 1}`, to: `${lastLetter}${HEADER_ROW_INDEX + 1}` };
+  // NO autoFilter — header cells carry no down-arrow (গোলাম ২০২৭-০১-০২).
   sheet.pageSetup = {
     orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+    printTitlesRow: `${HEADER_ROW_INDEX + 1}:${HEADER_ROW_INDEX + 1}`,
   };
-  sheet.printTitleRows = `${HEADER_ROW_INDEX + 1}:${HEADER_ROW_INDEX + 1}`;
   // শিট প্রটেকশন — পাসওয়ার্ড ছাড়া (শিক্ষক আটকাবে না), যাতে ভুলে রোল/শাখা/
   // আইডি/নাম/হেডার/হিসাবের কলাম বদলাতে না পারে। শুধু নম্বরের সেল আনলকড।
-  // ফিল্টার (autoFilter) চালু থাকে; সাজানো/সারি-কলাম ঢোকানো-মোছা বন্ধ থাকে।
-  await sheet.protect('', { autoFilter: true });
+  // সাজানো/সারি-কলাম ঢোকানো-মোছা/ফিল্টার বন্ধ থাকে (হেডারে ডাউন-অ্যারো নয়)।
+  await sheet.protect('', { autoFilter: false });
   return sheet;
 };
 
@@ -734,6 +695,5 @@ export default {
   parseResultWorkbook,
   expectedHeaders,
   fieldHeaders,
-  markComponentStyle,
   studentResultFormulas,
 };

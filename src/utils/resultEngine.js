@@ -67,9 +67,18 @@ export const entryValue = (studentMarks, fieldKey, termId) => cell(studentMarks,
  * however large it becomes (e.g. a percent-scaled ৫১ stays ৫১).
  */
 export function subjectTermEntry(subject, studentMarks, termId, passMark = PASS_MARK, activity = null) {
-  const fullMarks = Number(subject?.fullMarks) || 100;
-  const formative = subject?.split ? cell(studentMarks, entryFieldKey(subject.id, 'formative'), termId) : null;
-  const summative = subject?.split ? cell(studentMarks, entryFieldKey(subject.id, 'summative'), termId) : null;
+  // পূর্ণমান ০ (দুটোই ০ — সংরক্ষণে আটকানো, তবু পুরনো/হাতে-বসানো ডেটা
+  // থাকলে) ১০০ ধরা যাবে না: শতাংশ ০ থাকবে, NaN হবে না।
+  const rawFullMarks = Number(subject?.fullMarks);
+  const fullMarks = Number.isFinite(rawFullMarks) && rawFullMarks >= 0 ? rawFullMarks : 100;
+  // একদিকের পূর্ণমান ০ হলে (০+১০০ / ১০০+০) ওইদিকের পুরনো/ভুল করে বসানো
+  // নম্বর হিসাবে ধরা হবে না — ডেটা মুছবে না, সেটিং ফেরালে আবার দেখা যাবে।
+  const zeroFull = (value) => value !== null && value !== undefined && value !== ''
+    && Number.isFinite(Number(value)) && Number(value) === 0;
+  const formative = subject?.split && !zeroFull(subject.formativeFull)
+    ? cell(studentMarks, entryFieldKey(subject.id, 'formative'), termId) : null;
+  const summative = subject?.split && !zeroFull(subject.summativeFull)
+    ? cell(studentMarks, entryFieldKey(subject.id, 'summative'), termId) : null;
   const plain = cell(studentMarks, entryFieldKey(subject.id, 'total'), termId);
 
   let total = 0;
@@ -79,7 +88,7 @@ export function subjectTermEntry(subject, studentMarks, termId, passMark = PASS_
   let activityScalePercent = 100;
   if (subject?.split) {
     if (formative !== null || summative !== null) {
-      activityTotal = Number(activity?.total) || 0;
+      activityTotal = zeroFull(subject.formativeFull) ? 0 : (Number(activity?.total) || 0);
       const scale = Number(activity?.scalePercent);
       activityScalePercent = Number.isFinite(scale) && scale > 0 ? scale : 100;
       const scaled = ((formative ?? 0) + activityTotal) * (activityScalePercent / 100);
@@ -130,6 +139,12 @@ function assembleStudentResult({ subjects, term, goldenMark = 80, blankCountsAsZ
   const hasAnyMark = subjects.some((subject) => subject.hasAnyMark);
   const counted = blankCountsAsZero ? subjects : subjects.filter((subject) => subject.hasAnyMark);
   const totalMarks = counted.reduce((sum, subject) => sum + (Number(subject.total) || 0), 0);
+  // গাঠনিক মোট / সামষ্টিক মোট — split subjects only (একক নম্বর আর legacy
+  // plain total কোনোটাতেই পড়ে না, তাই একক বিষয় থাকলে গা+সা < মোট হতে
+  // পারে)। Consolidated-এ subject.formative/summative নিজেরাই ওজনযুক্ত,
+  // তাই সেখানে গা মোট + সা মোট ≈ মোট নম্বর। Blank component = ০, মোটের মতোই।
+  const formativeTotal = counted.reduce((sum, subject) => sum + (Number(subject.formative) || 0), 0);
+  const summativeTotal = counted.reduce((sum, subject) => sum + (Number(subject.summative) || 0), 0);
   // A half-evaluated year is scaled to the weighting that has actually been entered, so
   // the reported percentage (and therefore pass/fail) is never penalised by a missing term.
   const totalFullMarks = counted.reduce((sum, subject) => sum + (Number(subject.fullMarks) || 0), 0)
@@ -148,6 +163,8 @@ function assembleStudentResult({ subjects, term, goldenMark = 80, blankCountsAsZ
     term,
     subjects,
     totalMarks: round2(totalMarks),
+    formativeTotal: round2(formativeTotal),
+    summativeTotal: round2(summativeTotal),
     totalFullMarks: round2(totalFullMarks),
     percentage,
     gpa: hasAnyMark ? (failed.length ? 0 : round2(rawGpa)) : null,
@@ -258,6 +275,15 @@ export function computeConsolidatedResult(studentMarks = {}, config, activityByS
       summativeFull: subject.summativeFull,
       mark: hasAnyMark ? total : null,
       total: hasAnyMark ? total : null,
+      // ওজনযুক্ত গাঠনিক/সামষ্টিক — প্রতি প্রান্তিকের component × ওজন/১০০-এর
+      // যোগ, যাতে গাঠনিক মোট + সামষ্টিক মোট ≈ ওজনযুক্ত মোট নম্বর হয়
+      // (কাঁচা বার্ষিক-প্রান্তিকের যোগ নয়)। Split না হলে null।
+      formative: subject.split ? round2(contributions.reduce(
+        (sum, item) => sum + (Number(item.entry.formative) || 0) * (item.weight / 100), 0,
+      )) : null,
+      summative: subject.split ? round2(contributions.reduce(
+        (sum, item) => sum + (Number(item.entry.summative) || 0) * (item.weight / 100), 0,
+      )) : null,
       percent,
       scoredPercent,
       availableWeight,
@@ -278,6 +304,8 @@ export function computeConsolidatedResult(studentMarks = {}, config, activityByS
         weight: item.weight,
         percent: item.entry.percent,
         mark: item.entry.total,
+        formative: item.entry.formative,
+        summative: item.entry.summative,
         hasMark: item.entry.hasAnyMark,
         contribution: item.entry.hasAnyMark ? round2(item.entry.percent * (item.weight / 100)) : 0,
       })),

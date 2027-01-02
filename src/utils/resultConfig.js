@@ -128,14 +128,27 @@ export function makeSubjectId(name = '', existingIds = []) {
 export function normalizeSubject(entry = {}, index = 0) {
   const id = String(entry?.id ?? '').trim() || `subj-${index + 1}`;
   const catalogue = SUBJECT_BY_ID[id];
-  const name = String(entry?.name ?? '').trim() || catalogue?.name || `বিষয় ${index + 1}`;
+  // নাম যেমন লেখা হচ্ছে তেমনই থাকে (trim/fallback নয়) — নইলে সেটিংসে
+  // নাম মুছলেই পুরনো নাম ফিরে আসত আর মাঝখানে স্পেস দেওয়া যেত না
+  // (গোলাম ২০২৭-০১-০২)। ফাঁকা নাম সংরক্ষণের সময় আটকানো হয়
+  // (ResultConfigModal), আর সংরক্ষণে নাম trim হয়ে যায়।
+  const name = typeof entry?.name === 'string'
+    ? entry.name
+    : (catalogue?.name || `বিষয় ${index + 1}`);
   const split = entry?.split === undefined || entry?.split === null
     ? Boolean(catalogue)
     : entry.split === true || entry.split === 'true';
   const fallbackFormative = split ? DEFAULT_FORMATIVE_FULL : DEFAULT_FULL_MARKS;
-  const formativeFull = Math.max(1, round2(numberOr(entry?.formativeFull, fallbackFormative)));
+  // Split বিষয়ে একদিক ০ হতে পারে (গাঠনিক ০ + সামষ্টিক ১০০, বা উল্টোটা —
+  // গোলাম ২০২৭-০১-০২)। দুটোই ০ হলে সেটিংস সংরক্ষণের সময় আটকানো হয়
+  // (ResultConfigModal); এখানে মানটা যেমন আছে তেমনই থাকে যাতে ড্রাফটে
+  // ভুলটা দেখিয়ে বার্তা দেওয়া যায়। ঋণাত্মক সবসময় ০-তে আটকায়। একক
+  // বিষয়ের পূর্ণমান অন্তত ১ (০ পূর্ণমানের বিষয় অর্থহীন)।
+  const formativeFull = split
+    ? Math.max(0, round2(numberOr(entry?.formativeFull, fallbackFormative)))
+    : Math.max(1, round2(numberOr(entry?.formativeFull, fallbackFormative)));
   const summativeFull = split
-    ? Math.max(1, round2(numberOr(entry?.summativeFull, DEFAULT_SUMMATIVE_FULL)))
+    ? Math.max(0, round2(numberOr(entry?.summativeFull, DEFAULT_SUMMATIVE_FULL)))
     : 0;
   const fullMarks = split ? round2(formativeFull + summativeFull) : formativeFull;
   return {

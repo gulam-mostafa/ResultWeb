@@ -5,10 +5,14 @@
  * - One workbook, one sheet per class (CLASS_LEVELS order), for the ACTIVE tab
  *   only — clicking another tab downloads that term's own file.
  * - Each sheet mirrors the grid columns as displayed: রোল | শাখা | নাম |
- *   subject marks (গাঠনিক/সামষ্টিক per subject) | মোট | GPA | গ্রেড | মেধাক্রম |
- *   নতুন রোল (when it exists) | মন্তব্য. The consolidated tab mirrors the
- *   বার্ষিক ফলাফল table instead: per-term weighted MARKS, মোট, ফলাফল, GPA,
+ *   subject marks (গাঠনিক/সামষ্টিক per subject) | গাঠনিক মোট | সামষ্টিক মোট |
+ *   মোট | GPA | গ্রেড | মেধাক্রম | নতুন রোল (when it exists) | মন্তব্য.
+ *   The consolidated tab mirrors the বার্ষিক ফলাফল table instead: per-term
+ *   weighted MARKS, গাঠনিক মোট / সামষ্টিক মোট (ওজনযুক্ত), মোট, ফলাফল, GPA,
  *   গ্রেড, মেধাক্রম, নতুন রোল, মন্তব্য.
+ * - NO colouring anywhere (গোলামের নিয়ম ২০২৭-০১-০২: কোনো এক্সেল ফাইলে
+ *   কালারিং থাকবে না) — no fills, no font colours, no tab colour; only
+ *   bold/borders/widths/alignment remain.
  * - Every value is the COMPUTED/displayed value — totals, GPA, grade, merit
  *   and remarks come from the engine (`getClassRows` / `getRemark`), never
  *   recomputed here. Rows are ordered শাখা ক → খ → গ, then roll, exactly like
@@ -20,10 +24,6 @@
 
 import { configEntryFields, tabById } from '../../utils/resultConfig.js';
 import {
-  BAND_FILL,
-  DERIVED_FILL,
-  HEADER_FILL,
-  MARK_FILL,
   THIN_BORDER,
   columnLetter,
   fieldHeaders,
@@ -35,8 +35,14 @@ import { termCellsOf } from '../../components/results/ConsolidatedAnnualTable.js
 export const LIST_MAGIC = 'RESULTWEB RESULT LIST';
 const TITLE_ROW = 1;
 const SUBTITLE_ROW = 2;
-const HEADER_ROW_INDEX = 2; // zero-based row of the column headers (row 3)
-const FIRST_DATA_ROW_INDEX = 3;
+// Two-row grouped header (গোলাম ২০২৭-০১-০২): row 3 = গাঠনিক মূল্যায়ন /
+// সামষ্টিক মূল্যায়ন merged over their subject columns, row 4 = subject names
+// under each group; identity + derived columns span both rows. Compact cells,
+// header text wraps (never cut), NO filter/down-arrow in header cells, and the
+// sheet prints on ONE A4 landscape page (fitToWidth=1, fitToHeight=1).
+const GROUP_ROW = 3;
+const SUBJECT_ROW = 4;
+const FIRST_DATA_ROW = 5;
 
 const safe = (value) => String(value ?? '').replace(/[\\/:*?"<>|]+/g, '-').trim();
 
@@ -46,13 +52,14 @@ export function listHeaders({ config, tabId, showNewRoll = false }) {
     return [
       'রোল', 'শাখা', 'শিক্ষার্থীর নাম',
       '১ম প্রান্তিক', '২য় প্রান্তিক', 'বার্ষিক মূল্যায়ন',
+      'গাঠনিক মোট', 'সামষ্টিক মোট',
       'মোট নম্বর', 'ফলাফল', 'GPA', 'গ্রেড', 'মেধাক্রম', 'নতুন রোল', 'মন্তব্য',
     ];
   }
   const headers = [
     'রোল', 'শাখা', 'শিক্ষার্থীর নাম',
     ...fieldHeaders(config),
-    'মোট', 'GPA', 'গ্রেড', 'মেধাক্রম',
+    'গাঠনিক মোট', 'সামষ্টিক মোট', 'মোট', 'GPA', 'গ্রেড', 'মেধাক্রম',
   ];
   if (showNewRoll) headers.push('নতুন রোল');
   headers.push('মন্তব্য');
@@ -79,6 +86,8 @@ const listRowValues = ({ tabId, headers, fields, student, row, remark }) => {
     const terms = termCellsOf(result);
     terms.forEach((cell) => values.push(cell?.weightedMarks ?? ''));
     values.push(
+      hasAny ? (result.formativeTotal ?? '') : '',
+      hasAny ? (result.summativeTotal ?? '') : '',
       hasAny ? result.totalMarks : '',
       !hasAny ? 'মূল্যায়ন হয়নি' : (result.isPass ? 'উত্তীর্ণ' : 'অনুত্তীর্ণ'),
       hasAny ? result.gpa : '',
@@ -91,6 +100,8 @@ const listRowValues = ({ tabId, headers, fields, student, row, remark }) => {
   }
   values.push(
     ...termSubjectCells(result, fields),
+    hasAny ? (result.formativeTotal ?? '') : '',
+    hasAny ? (result.summativeTotal ?? '') : '',
     hasAny ? result.totalMarks : '',
     hasAny ? result.gpa : '',
     hasAny ? result.grade : '',
@@ -101,24 +112,72 @@ const listRowValues = ({ tabId, headers, fields, student, row, remark }) => {
   return values;
 };
 
-/** Column widths of a class sheet (মন্তব্য is wide — it carries full sentences). */
-const listWidths = (headers, fieldCount) => {
-  if (headers[3] === '১ম প্রান্তিক') {
-    return [8, 8, 26, 13, 13, 14, 10, 12, 8, 8, 10, 10, 40];
+/**
+ * Column model of a class sheet: label (subject/derived name), group (merged
+ * row-3 header or null = spans both header rows) and compact width. Number
+ * cells are just wide enough for 3-digit marks; subject names wrap in row 4.
+ */
+const headerColumns = ({ tabId, fields, showNewRoll }) => {
+  const identity = [
+    { label: 'রোল', group: null, width: 4.5 },
+    { label: 'শাখা', group: null, width: 4.5 },
+    { label: 'শিক্ষার্থীর নাম', group: null, width: 16 },
+  ];
+  if (tabId === 'consolidated') {
+    return [
+      ...identity,
+      { label: '১ম প্রান্তিক', group: 'প্রান্তিক নম্বর (ওজনযুক্ত)', width: 8 },
+      { label: '২য় প্রান্তিক', group: 'প্রান্তিক নম্বর (ওজনযুক্ত)', width: 8 },
+      { label: 'বার্ষিক মূল্যায়ন', group: 'প্রান্তিক নম্বর (ওজনযুক্ত)', width: 9 },
+      { label: 'গাঠনিক মোট', group: null, width: 7.5 },
+      { label: 'সামষ্টিক মোট', group: null, width: 7.5 },
+      { label: 'মোট নম্বর', group: null, width: 7 },
+      { label: 'ফলাফল', group: null, width: 9 },
+      { label: 'GPA', group: null, width: 5.5 },
+      { label: 'গ্রেড', group: null, width: 5.5 },
+      { label: 'মেধাক্রম', group: null, width: 6.5 },
+      { label: 'নতুন রোল', group: null, width: 6.5 },
+      { label: 'মন্তব্য', group: null, width: 13 },
+    ];
   }
+  const groupOf = (field) => (field.component === 'formative'
+    ? 'গাঠনিক মূল্যায়ন'
+    : field.component === 'summative' ? 'সামষ্টিক মূল্যায়ন' : 'অন্যান্য বিষয়');
+  const seen = new Map();
+  const subjectColumns = fields.map((field) => {
+    const group = groupOf(field);
+    const key = `${group}|${field.subjectName}`;
+    const count = (seen.get(key) ?? 0) + 1;
+    seen.set(key, count);
+    return {
+      label: count === 1 ? field.subjectName : `${field.subjectName} ${count}`,
+      group,
+      width: 5.5,
+    };
+  });
   return [
-    8, // রোল
-    8, // শাখা
-    26, // শিক্ষার্থীর নাম
-    ...Array.from({ length: fieldCount }, () => 13),
-    10, // মোট
-    8, // GPA
-    8, // গ্রেড
-    10, // মেধাক্রম
-    ...(headers.includes('নতুন রোল') ? [10] : []),
-    40, // মন্তব্য
+    ...identity,
+    ...subjectColumns,
+    { label: 'গাঠনিক মোট', group: null, width: 6.5 },
+    { label: 'সামষ্টিক মোট', group: null, width: 6.5 },
+    { label: 'মোট', group: null, width: 5.5 },
+    { label: 'GPA', group: null, width: 5 },
+    { label: 'গ্রেড', group: null, width: 5 },
+    { label: 'মেধাক্রম', group: null, width: 6 },
+    ...(showNewRoll ? [{ label: 'নতুন রোল', group: null, width: 6 }] : []),
+    { label: 'মন্তব্য', group: null, width: 13 },
   ];
 };
+
+/** Rough display width of Bangla text (combining vowel signs/virama ≈ 0). */
+const estTextWidth = (text) => [...String(text ?? '')]
+  .filter((ch) => !/[\u0981-\u0983\u09bc\u09be-\u09cd\u09d7]/.test(ch)).length;
+
+/** Wrapped line count of `text` inside a column of `width` Excel units. */
+const wrappedLines = (text, width) => Math.max(
+  1,
+  Math.ceil(estTextWidth(text) / Math.max(2, width * 0.92)),
+);
 
 /** Builds ONE class sheet inside an ExcelJS workbook. */
 const addListSheet = (workbook, cls, { schoolName, year, tabId, tabName }) => {
@@ -131,48 +190,75 @@ const addListSheet = (workbook, cls, { schoolName, year, tabId, tabName }) => {
   const headers = listHeaders({ config: cls.config, tabId, showNewRoll });
   const columnCount = headers.length;
   const lastLetter = columnLetter(columnCount - 1);
-  const sheet = workbook.addWorksheet(cls.className, {
-    properties: { tabColor: { argb: 'FF0F766E' } },
-  });
+  const sheet = workbook.addWorksheet(cls.className);
 
-  sheet.columns = listWidths(headers, fields.length).map((width) => ({ width }));
+  const columns = headerColumns({ tabId, fields, showNewRoll });
+  sheet.columns = columns.map(({ width }) => ({ width }));
 
-  // Row 1 — list stamp + school name as the visible title.
+  // Row 1 — list stamp (A1:C1) + school name as the visible title.
+  sheet.mergeCells('A1:C1');
   sheet.getCell('A1').value = LIST_MAGIC;
-  sheet.getCell('A1').font = { size: 9, italic: true, color: { argb: 'FF94A3B8' } };
+  sheet.getCell('A1').font = { size: 8, italic: true };
+  sheet.getCell('A1').alignment = { horizontal: 'left', vertical: 'middle' };
   if (schoolName) {
-    sheet.mergeCells(`B1:${lastLetter}1`);
-    const title = sheet.getCell('B1');
+    sheet.mergeCells(`D1:${lastLetter}1`);
+    const title = sheet.getCell('D1');
     title.value = schoolName;
-    title.font = { size: 13, bold: true, color: { argb: 'FF0F766E' } };
+    title.font = { size: 12, bold: true };
     title.alignment = { horizontal: 'left', vertical: 'middle' };
   }
-  sheet.getRow(1).height = 20;
+  sheet.getRow(TITLE_ROW).height = 17;
 
   // Row 2 — what this list is (and that it is a read-only report, not a template).
   sheet.mergeCells(`A2:${lastLetter}2`);
   const subtitle = sheet.getCell('A2');
   subtitle.value = `তালিকা · ${cls.className} · ${tabName} · ${year} শিক্ষাবর্ষ (শুধু দেখার জন্য — আপলোডের টেমপ্লেট নয়)`;
-  subtitle.font = { size: 11, bold: true };
+  subtitle.font = { size: 10, bold: true };
   subtitle.alignment = { horizontal: 'left', vertical: 'middle' };
-  sheet.getRow(2).height = 18;
+  sheet.getRow(SUBTITLE_ROW).height = 15;
 
-  // Row 3 — header, bold white on a brand fill.
-  const headerRow = sheet.getRow(HEADER_ROW_INDEX + 1);
-  headers.forEach((header, index) => {
-    const cell = headerRow.getCell(index + 1);
-    cell.value = header;
-    cell.font = { bold: true, size: 11, color: { argb: 'FFFFFFFF' } };
-    cell.fill = HEADER_FILL;
+  // Rows 3–4 — two-row grouped header, bold only (no fill/colour, no filter
+  // arrows): গাঠনিক মূল্যায়ন merged over its subjects, then সামষ্টিক মূল্যায়ন
+  // over its subjects; subject names below each group; identity/derived
+  // columns span both rows. Header text wraps — row height fits the longest.
+  const styleHeaderCell = (cell, size) => {
+    cell.font = { bold: true, size };
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     cell.border = THIN_BORDER;
+  };
+  let subjectLines = 1;
+  columns.forEach((column, index) => {
+    const col = index + 1;
+    if (column.group) {
+      const subjectCell = sheet.getCell(SUBJECT_ROW, col);
+      subjectCell.value = column.label;
+      styleHeaderCell(subjectCell, 9);
+      subjectLines = Math.max(subjectLines, wrappedLines(column.label, column.width));
+      styleHeaderCell(sheet.getCell(GROUP_ROW, col), 10);
+    } else {
+      sheet.mergeCells(GROUP_ROW, col, SUBJECT_ROW, col);
+      const cell = sheet.getCell(GROUP_ROW, col);
+      cell.value = column.label;
+      styleHeaderCell(cell, 9.5);
+      styleHeaderCell(sheet.getCell(SUBJECT_ROW, col), 9.5);
+    }
   });
-  headerRow.height = 30;
+  // Merge each contiguous group run in row 3 and label it.
+  for (let i = 0; i < columns.length;) {
+    const { group } = columns[i];
+    if (!group) { i += 1; continue; }
+    let j = i;
+    while (j + 1 < columns.length && columns[j + 1].group === group) j += 1;
+    if (j > i) sheet.mergeCells(GROUP_ROW, i + 1, GROUP_ROW, j + 1);
+    sheet.getCell(GROUP_ROW, i + 1).value = group;
+    i = j + 1;
+  }
+  sheet.getRow(GROUP_ROW).height = 16;
+  sheet.getRow(SUBJECT_ROW).height = Math.min(84, Math.max(30, subjectLines * 11.5 + 6));
 
-  // Rows 4+ — one pupil per row (শাখা ক → খ → গ, roll inside each শাখা).
+  // Rows 5+ — one pupil per row (শাখা ক → খ → গ, roll inside each শাখা).
   students.forEach((student, index) => {
-    const rowNumber = FIRST_DATA_ROW_INDEX + 1 + index;
-    const row = sheet.getRow(rowNumber);
+    const row = sheet.getRow(FIRST_DATA_ROW + index);
     const ranked = rowById.get(student.id) ?? {};
     const remark = cls.remarks?.[student.id] ?? '';
     const values = listRowValues({
@@ -192,34 +278,39 @@ const addListSheet = (workbook, cls, { schoolName, year, tabId, tabName }) => {
       const cell = row.getCell(colIndex + 1);
       cell.value = value;
       cell.border = THIN_BORDER;
-      cell.font = { size: 11 };
-      if (colIndex === 0 || colIndex === 1) cell.alignment = { horizontal: 'center' };
-      if (colIndex === 2) cell.font = { size: 11, bold: true };
-      // Subject / term-mark cells (yellow) vs derived মোট/GPA/গ্রেড (grey).
-      if (colIndex >= 3 && colIndex < markEnd) {
-        cell.fill = MARK_FILL;
-        cell.alignment = { horizontal: 'center' };
-      } else if (colIndex >= markEnd && colIndex < values.length - 1) {
-        cell.fill = DERIVED_FILL;
-        cell.alignment = { horizontal: 'center' };
-        if (colIndex === markEnd) cell.font = { size: 11, bold: true };
-      } else if (colIndex === values.length - 1) {
-        // মন্তব্য — full sentences, left-aligned and wrapped.
+      cell.font = { size: 9.5 };
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      if (colIndex === 2) {
+        cell.font = { size: 9.5, bold: true };
         cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
-      } else if (index % 2 === 1) {
-        cell.fill = BAND_FILL;
+      }
+      // No fills/colours anywhere — only alignment + bold মোট.
+      if (colIndex === markEnd + 2) cell.font = { size: 9.5, bold: true };
+      if (colIndex === values.length - 1) {
+        // মন্তব্য — full sentences, left-aligned and wrapped.
+        cell.font = { size: 9 };
+        cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
       }
     });
-    row.height = 19;
+    const lines = Math.max(
+      wrappedLines(student.name, columns[2].width),
+      wrappedLines(remark, columns[columns.length - 1].width),
+    );
+    row.height = Math.min(45, Math.max(15, lines * 11 + 4));
   });
 
   // Header + first 3 columns stay put while the teacher scrolls the list.
-  sheet.views = [{ state: 'frozen', xSplit: 3, ySplit: HEADER_ROW_INDEX + 1 }];
-  sheet.autoFilter = { from: `A${HEADER_ROW_INDEX + 1}`, to: `${lastLetter}${HEADER_ROW_INDEX + 1}` };
+  // NO autoFilter — header cells carry no down-arrow (গোলাম ২০২৭-০১-০২).
+  sheet.views = [{ state: 'frozen', xSplit: 3, ySplit: SUBJECT_ROW }];
+  // Print: ONE A4 landscape page per sheet, narrow-but-safe margins,
+  // grouped header rows repeat if a printer still paginates.
   sheet.pageSetup = {
-    orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+    orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 1,
+    horizontalCentered: true,
+    margins: { left: 0.25, right: 0.25, top: 0.3, bottom: 0.3, header: 0.15, footer: 0.15 },
+    printTitlesRow: `${GROUP_ROW}:${SUBJECT_ROW}`,
   };
-  sheet.printTitleRows = `${HEADER_ROW_INDEX + 1}:${HEADER_ROW_INDEX + 1}`;
+  sheet.printOptions = { gridLines: false };
   return sheet;
 };
 

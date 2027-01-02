@@ -348,6 +348,7 @@ export default function GridPinnedBar({
           দেখায় (যতক্ষণ গ্রিড পর্দায় আছে)। */}
       {geom.showFixed ? (
         <div
+          data-grid-pinned-bar="true"
           className="fixed z-30 hidden overflow-hidden rounded-b-xl border border-slate-200 bg-white/95 shadow-md backdrop-blur-sm md:block dark:border-slate-700 dark:bg-slate-900/95"
           style={{ left: geom.left, width: geom.width || undefined, top: geom.top }}
         >

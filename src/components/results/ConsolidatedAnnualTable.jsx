@@ -11,7 +11,9 @@ import StickyScrollBar from '../ui/StickyScrollBar.jsx';
  * column. Instead it shows the three term results
  * (১ম প্রান্তিক / ২য় প্রান্তিক / বার্ষিক মূল্যায়ন) with the school's configured
  * percentage weights (default ১৫% + ১৫% + ৭০%), followed by the consolidated columns:
- * মোট নম্বর / ফলাফল, GPA, Grade, মেধাক্রম, বর্তমান রোল and নতুন রোল.
+ * গাঠনিক মোট / সামষ্টিক মোট (ওজনযুক্ত — মোট নম্বরের মতোই তিন প্রান্তিকের
+ * ওজন ধরে, তাই দুটো যোগ করলে ≈ মোট নম্বর), মোট নম্বর / ফলাফল, GPA,
+ * Grade, মেধাক্রম, বর্তমান রোল and নতুন রোল.
  *
  * Every number comes from the SAME engine the marksheet and the promotion flow use
  * (`getClassRows(classId, 'consolidated')`), so the screen and the printed sheet can
@@ -176,6 +178,14 @@ export default function ConsolidatedAnnualTable({
                   </span>
                 </th>
               ))}
+              <th className="text-center">
+                গাঠনিক মোট
+                <span className="block text-[10px] font-normal opacity-70">(ওজনযুক্ত)</span>
+              </th>
+              <th className="text-center">
+                সামষ্টিক মোট
+                <span className="block text-[10px] font-normal opacity-70">(ওজনযুক্ত)</span>
+              </th>
               <th className="text-center">মোট নম্বর</th>
               <th className="text-center">ফলাফল</th>
               <th className="text-center">GPA</th>
@@ -215,6 +225,10 @@ export default function ConsolidatedAnnualTable({
                       ) : '—'}
                     </td>
                   ))}
+                  {/* গাঠনিক/সামষ্টিক মোট: ইঞ্জিনের ওজনযুক্ত component যোগ —
+                      দুটো যোগ করলে ≈ মোট নম্বর (একক বিষয় থাকলে কম হতে পারে)। */}
+                  <td data-component-total="formative" className="text-center font-semibold">{toBanglaNumber(result?.formativeTotal ?? 0)}</td>
+                  <td data-component-total="summative" className="text-center font-semibold">{toBanglaNumber(result?.summativeTotal ?? 0)}</td>
                   {/* মোট নম্বর: ইঞ্জিনের result.totalMarks — তিন প্রান্তিকের
                       ওজনযুক্ত নম্বরের (weightedMarks) যোগফলের সমান। */}
                   <td className="text-center font-bold">{toBanglaNumber(result?.totalMarks ?? 0)}</td>
@@ -311,6 +325,12 @@ export default function ConsolidatedAnnualTable({
                   </p>
                 ))}
                 <p className="flex items-center justify-between border-t border-slate-100 pt-1 dark:border-slate-800">
+                  <span>গাঠনিক মোট (ওজনযুক্ত)</span><span>{toBanglaNumber(result?.formativeTotal ?? 0)}</span>
+                </p>
+                <p className="flex items-center justify-between">
+                  <span>সামষ্টিক মোট (ওজনযুক্ত)</span><span>{toBanglaNumber(result?.summativeTotal ?? 0)}</span>
+                </p>
+                <p className="flex items-center justify-between">
                   <span>মোট নম্বর</span><span>{toBanglaNumber(result?.totalMarks ?? 0)}</span>
                 </p>
                 <p className="flex items-center justify-between">

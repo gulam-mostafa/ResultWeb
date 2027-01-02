@@ -80,6 +80,20 @@ export default function ResultConfigModal({ open, onClose, classId, config, onSa
 
   const submit = async () => {
     if (!canEdit) return;
+    // একদিক ০ চলবে (০+১০০ / ১০০+০), কিন্তু দুটোই ০ হলে বিষয়ের পূর্ণমানই
+    // থাকে না — সংরক্ষণ আটকে পরিষ্কার বার্তা।
+    // নাম ফাঁকা রেখে সংরক্ষণ নয় — সারি মুছে যাবে না, বার্তা দেখিয়ে আটকাবে।
+    if (draft.subjects.some((subject) => !String(subject.name ?? '').trim())) {
+      setNotice('কোনো বিষয়ের নাম ফাঁকা রাখা যাবে না — নাম লিখে তারপর সংরক্ষণ করুন। সংরক্ষণ করা হয়নি।');
+      return;
+    }
+    const zeroSubject = draft.subjects.find((subject) => subject.split
+      && !(Number(subject.formativeFull) > 0)
+      && !(Number(subject.summativeFull) > 0));
+    if (zeroSubject) {
+      setNotice(`“${zeroSubject.name}” বিষয়ে গাঠনিক ও সামষ্টিক দুটোই ০ করা যাবে না — অন্তত একটিতে পূর্ণমান দিন। সংরক্ষণ করা হয়নি।`);
+      return;
+    }
     // Weights must sum to EXACTLY 100%. An invalid sum is rejected in Bangla instead of
     // being silently re-normalised (the annual figure must be predictable for the school).
     if (!weightsAreClean(draft.weights)) {
@@ -89,7 +103,10 @@ export default function ResultConfigModal({ open, onClose, classId, config, onSa
     }
     setBusy(true);
     setNotice('');
-    const result = await onSave?.(classId, draft);
+    const result = await onSave?.(classId, {
+      ...draft,
+      subjects: draft.subjects.map((subject) => ({ ...subject, name: String(subject.name ?? '').trim() })),
+    });
     setBusy(false);
     if (result?.synced === false) {
       setNotice('সেটিংস এই ব্রাউজারে রাখা হয়েছে, কিন্তু ক্লাউডে সংরক্ষণ ব্যর্থ — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।');
@@ -192,7 +209,10 @@ export default function ResultConfigModal({ open, onClose, classId, config, onSa
                 <select
                   className="input-base py-1.5 text-xs"
                   value={subject.split ? 'split' : 'single'}
-                  onChange={(event) => setSubject(subject.id, { split: event.target.value === 'split' })}
+                  onChange={(event) => setSubject(subject.id, event.target.value === 'split'
+                    ? { split: true }
+                    // একক নম্বরে গেলে আগের মোট পূর্ণমানটাই থাকে (০+১০০ → ১০০)।
+                    : { split: false, formativeFull: subject.fullMarks })}
                   aria-label={`${subject.name} এর ধরন`}
                 >
                   <option value="split">গাঠনিক + সামষ্টিক</option>
@@ -201,10 +221,10 @@ export default function ResultConfigModal({ open, onClose, classId, config, onSa
               </label>
               {subject.split ? <>
                 <label className="min-w-0 sm:col-span-2"><span className="label-base mb-1">গাঠনিক</span>
-                  <input type="text" inputMode="decimal" className="input-base py-1.5 text-sm" value={toBanglaNumber(subject.formativeFull)} onChange={(event) => setSubject(subject.id, { formativeFull: numberValue(event.target.value, 30) })} aria-label={`${subject.name} গাঠনিক পূর্ণমান`} />
+                  <input type="text" inputMode="decimal" className="input-base py-1.5 text-sm" value={toBanglaNumber(subject.formativeFull)} onChange={(event) => setSubject(subject.id, { formativeFull: numberValue(event.target.value, 0) })} aria-label={`${subject.name} গাঠনিক পূর্ণমান`} />
                 </label>
                 <label className="min-w-0 sm:col-span-2"><span className="label-base mb-1">সামষ্টিক</span>
-                  <input type="text" inputMode="decimal" className="input-base py-1.5 text-sm" value={toBanglaNumber(subject.summativeFull)} onChange={(event) => setSubject(subject.id, { summativeFull: numberValue(event.target.value, 70) })} aria-label={`${subject.name} সামষ্টিক পূর্ণমান`} />
+                  <input type="text" inputMode="decimal" className="input-base py-1.5 text-sm" value={toBanglaNumber(subject.summativeFull)} onChange={(event) => setSubject(subject.id, { summativeFull: numberValue(event.target.value, 0) })} aria-label={`${subject.name} সামষ্টিক পূর্ণমান`} />
                 </label>
               </> : (
                 <label className="min-w-0 sm:col-span-4"><span className="label-base mb-1">পূর্ণমান</span>

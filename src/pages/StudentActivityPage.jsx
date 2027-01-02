@@ -127,7 +127,10 @@ export default function StudentActivityPage() {
 
   const config = useMemo(() => getResultConfig(classId), [getResultConfig, classId]);
   const splitSubjects = useMemo(
-    () => (Array.isArray(config?.subjects) ? config.subjects.filter((subject) => subject?.split) : []),
+    // গাঠনিক পূর্ণমান ০ হলে অ্যাক্টিভিটি যোগ হওয়ার জায়গা নেই — তালিকায় নয়।
+    () => (Array.isArray(config?.subjects)
+      ? config.subjects.filter((subject) => subject?.split && Number(subject.formativeFull) > 0)
+      : []),
     [config],
   );
 

@@ -181,7 +181,9 @@ export default function ResultsPage() {
   // রাউন্ড ফিগার — ডিফল্টে আনটিক; টিক থাকলে পারসেন্টের ফল পূর্ণ সংখ্যা হয়।
   const [percentRoundFigure, setPercentRoundFigure] = useState(false);
   const percentSubjects = (Array.isArray(config?.subjects) ? config.subjects : [])
-    .filter((subject) => subject?.id && canTeacherEditSubject(user, classId, subject.id, null));
+    // গাঠনিক পূর্ণমান ০ এমন বিষয়ে পারসেন্টের কিছু করার নেই — তালিকায় নয়।
+    .filter((subject) => subject?.id && Number(subject.formativeFull) > 0
+      && canTeacherEditSubject(user, classId, subject.id, null));
   useEffect(() => {
     if (!percentSubjects.length) return;
     if (!percentSubjects.some((subject) => subject?.id === percentSubjectId)) {
@@ -635,17 +637,43 @@ export default function ResultsPage() {
 
 
   return <>
-    <div className="mb-5">
-      <h2 className="text-xl font-extrabold">ডিজিটাল রেজাল্ট</h2>
-      <p className="text-xs text-slate-500">
-        প্রান্তিকভিত্তিক নম্বর, মেধাক্রম ও ফলাফল · বার্ষিক ফলাফল {toBanglaNumber(weights.term1)}% + {toBanglaNumber(weights.term2)}% + {toBanglaNumber(weights.annual)}% ওজনে
-      </p>
+    {/*
+      কমপ্যাক্ট টুলবার সিস্টেম (২০২৭-০১-০২): সব অপশনই আছে, শুধু কম জায়গায় —
+      শিরোনাম+ট্যাব এক সারিতে, তারপর একটাই টুলবার কার্ডে (শ্রেণি/শাখা/বাটন +
+      এক্সেল/তালিকা/ব্যাজ) দুই সারি। গ্রিড যাতে পর্দার বেশিরভাগ জায়গা পায়।
+    */}
+    <div className="no-print mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="min-w-0">
+        <h2 className="text-lg font-extrabold leading-tight">ডিজিটাল রেজাল্ট</h2>
+        <p className="mt-0.5 text-[11px] leading-tight text-slate-500">
+          প্রান্তিকভিত্তিক নম্বর, মেধাক্রম ও ফলাফল · বার্ষিক ফলাফল {toBanglaNumber(weights.term1)}% + {toBanglaNumber(weights.term2)}% + {toBanglaNumber(weights.annual)}% ওজনে
+        </p>
+      </div>
+      {/* চারটি মূল্যায়ন ট্যাব — সেগমেন্টেড কন্ট্রোল */}
+      <div
+        className="ml-auto grid w-full grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm sm:flex sm:w-auto sm:flex-wrap dark:border-slate-700 dark:bg-slate-900"
+        role="tablist"
+        aria-label="মূল্যায়ন নির্বাচন"
+      >
+        {RESULT_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={tabId === tab.id}
+            onClick={() => { setTabId(tab.id); setPreview(null); setUploadError(''); setUploadInfo(''); setDownloadNotice(''); }}
+            className={`h-9 whitespace-nowrap rounded-lg px-3 text-[13px] font-bold transition sm:h-8 ${tabId === tab.id ? 'bg-brand-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}`}
+          >
+            {tab.name}
+          </button>
+        ))}
+      </div>
     </div>
 
     {yearNotice ? (
       <p
         role={yearNotice.tone === 'error' ? 'alert' : 'status'}
-        className={`no-print mb-4 rounded-xl p-3 text-xs font-bold ${yearNotice.tone === 'error'
+        className={`no-print mb-2.5 rounded-xl px-3 py-2 text-xs font-bold ${yearNotice.tone === 'error'
           ? 'bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200'
           : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200'}`}
       >
@@ -653,28 +681,13 @@ export default function ResultsPage() {
       </p>
     ) : null}
 
-    {/* চারটি মূল্যায়ন ট্যাব */}
-    <div className="no-print mb-4 flex flex-wrap gap-2" role="tablist" aria-label="মূল্যায়ন নির্বাচন">
-      {RESULT_TABS.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          role="tab"
-          aria-selected={tabId === tab.id}
-          onClick={() => { setTabId(tab.id); setPreview(null); setUploadError(''); setUploadInfo(''); setDownloadNotice(''); }}
-          className={`rounded-xl border px-4 py-2.5 text-sm font-bold transition ${tabId === tab.id ? 'border-brand-700 bg-brand-700 text-white shadow-sm' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}`}
-        >
-          {tab.name}
-        </button>
-      ))}
-    </div>
-
-    <Card className="mb-4 min-w-0 no-print">
-      <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-end gap-3">
-          <label>
-            <span className="label-base">শ্রেণি নির্বাচন</span>
-            <select className="input-base w-44" value={classId} onChange={(event) => {
+    <Card padded={false} className="mb-2.5 min-w-0 no-print">
+      <div className="px-3 py-2.5 sm:px-3.5">
+        {/* সারি ১: শ্রেণি/শাখা + প্রধান বাটন */}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <label className="flex min-w-0 grow basis-[56%] items-center gap-2 text-xs font-semibold text-slate-600 sm:grow-0 sm:basis-auto dark:text-slate-300">
+            <span className="shrink-0">শ্রেণি নির্বাচন</span>
+            <select className="input-base h-9 min-w-0 flex-1 rounded-lg px-2.5 py-0 text-[13px] font-semibold sm:w-36 sm:flex-none" value={classId} onChange={(event) => {
               setClassId(event.target.value);
               setPrintTargetId('');
               setPreview(null);
@@ -685,18 +698,19 @@ export default function ResultsPage() {
               {CLASS_LEVELS.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
-          <label>
-            <span className="label-base">শাখা</span>
-            <select className="input-base w-32" value={sectionFilter} onChange={(event) => setSectionFilter(event.target.value)}>
+          <label className="flex min-w-0 grow basis-[34%] items-center gap-2 text-xs font-semibold text-slate-600 sm:grow-0 sm:basis-auto dark:text-slate-300">
+            <span className="shrink-0">শাখা</span>
+            <select className="input-base h-9 min-w-0 flex-1 rounded-lg px-2.5 py-0 text-[13px] font-semibold sm:w-20 sm:flex-none" value={sectionFilter} onChange={(event) => setSectionFilter(event.target.value)}>
               {sections.map((section) => <option key={section} value={section}>{section}</option>)}
             </select>
           </label>
-          <button type="button" className="btn-secondary" onClick={() => setSettingsOpen(true)}>
+          <span aria-hidden="true" className="hidden h-6 w-px bg-slate-200 lg:block dark:bg-slate-700" />
+          <button type="button" className="btn-secondary h-9 grow basis-[46%] gap-1.5 rounded-lg px-3 py-0 text-[13px] sm:grow-0 sm:basis-auto" onClick={() => setSettingsOpen(true)}>
             <Settings2 size={15} /> বিষয় ও নম্বর সেটিংস
           </button>
           <button
             type="button"
-            className="btn-secondary"
+            className="btn-secondary h-9 grow basis-full gap-1.5 rounded-lg px-3 py-0 text-[13px] sm:grow-0 sm:basis-auto"
             title="এই প্রান্তিকের রেজাল্ট অভিভাবককে SMS-এ পাঠান"
             onClick={() => {
               const term = activeTab?.termId || 'annual';
@@ -707,144 +721,162 @@ export default function ResultsPage() {
           </button>
           {canManageStudents && (
             <>
-              <button type="button" className="btn-secondary" onClick={() => setPromoting(true)} disabled={!promotionAllowed || (isReadOnly && !canLatePromote) || !hasPendingClass} title={!hasPendingClass ? 'সব শ্রেণির প্রমোশন সম্পূর্ণ — শুধু আনলক করা যাবে' : (canLatePromote ? 'আগের সালের বাকি শ্রেণির প্রমোশন করা যাবে — শিক্ষার্থীরা সক্রিয় সালে যাবে' : (isReadOnly ? 'এই সালটি লক করা — প্রমোশন করা যাবে না' : undefined))}>
+              <button type="button" className="btn-secondary h-9 grow basis-[46%] gap-1.5 rounded-lg px-3 py-0 text-[13px] sm:grow-0 sm:basis-auto" onClick={() => setPromoting(true)} disabled={!promotionAllowed || (isReadOnly && !canLatePromote) || !hasPendingClass} title={!hasPendingClass ? 'সব শ্রেণির প্রমোশন সম্পূর্ণ — শুধু আনলক করা যাবে' : (canLatePromote ? 'আগের সালের বাকি শ্রেণির প্রমোশন করা যাবে — শিক্ষার্থীরা সক্রিয় সালে যাবে' : (isReadOnly ? 'এই সালটি লক করা — প্রমোশন করা যাবে না' : undefined))}>
                 <ArrowUpRight size={15} /> বার্ষিক শ্রেণি উত্তরণ
               </button>
               {showLockAll ? (
-                <button type="button" className="btn-secondary" onClick={handleLockAll} disabled={lockingAll || !promotionAllowed} title="এই সালের সব শ্রেণি একসাথে লক হবে — যেটা যেমনি থাকুক না কেন">
+                <button type="button" className="btn-secondary h-9 grow basis-[46%] gap-1.5 rounded-lg px-3 py-0 text-[13px] sm:grow-0 sm:basis-auto" onClick={handleLockAll} disabled={lockingAll || !promotionAllowed} title="এই সালের সব শ্রেণি একসাথে লক হবে — যেটা যেমনি থাকুক না কেন">
                   <Lock size={15} /> {lockingAll ? 'লক হচ্ছে…' : 'লক'}
                 </button>
               ) : (
-                <button type="button" className="btn-secondary" onClick={() => { setUnlockOnly(true); setPromoting(true); }} disabled={!promotionAllowed || !hasCompletedClass} title={hasCompletedClass ? 'সম্পূর্ণ শ্রেণির প্রমোশন ফিরিয়ে আনলক করুন' : 'আনলক করার মতো সম্পূর্ণ শ্রেণি নেই — আগে কোনো শ্রেণির প্রমোশন সম্পূর্ণ করুন'}>
+                <button type="button" className="btn-secondary h-9 grow basis-[46%] gap-1.5 rounded-lg px-3 py-0 text-[13px] sm:grow-0 sm:basis-auto" onClick={() => { setUnlockOnly(true); setPromoting(true); }} disabled={!promotionAllowed || !hasCompletedClass} title={hasCompletedClass ? 'সম্পূর্ণ শ্রেণির প্রমোশন ফিরিয়ে আনলক করুন' : 'আনলক করার মতো সম্পূর্ণ শ্রেণি নেই — আগে কোনো শ্রেণির প্রমোশন সম্পূর্ণ করুন'}>
                   <Unlock size={15} /> আনলক করুন
                 </button>
               )}
             </>
           )}
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Badge tone="brand">{toBanglaNumber(config.subjects.length)} বিষয় · {toBanglaNumber(config.subjects.reduce((sum, subject) => sum + subject.fullMarks, 0))} পূর্ণমান</Badge>
-          <Badge tone={weightsAreClean(config.weights) ? 'emerald' : 'amber'}>পাস {toBanglaNumber(config.passMark)}</Badge>
-          <Badge tone="amber">গোল্ডেন {toBanglaNumber(goldenCount)}</Badge>
-          <Badge tone="emerald">উত্তীর্ণ {toBanglaNumber(passedCount)}</Badge>
-        </div>
-      </div>
-    </Card>
 
-    <Card className="mb-4 no-print">
-      <CardHeader
-        title="এক্সেল নম্বরপত্র"
-        subtitle={`সব শ্রেণি · ৬টি শিট · ${activeTab.name} · ${activeYear} শিক্ষাবর্ষ`}
-        icon={FileSpreadsheet}
-        action={<div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn-secondary btn-sm" onClick={handleDownload} disabled={downloading || parsingUpload}>
+        {/* সারি ২: এক্সেল নম্বরপত্র + তালিকা ডাউনলোড + ব্যাজ */}
+        <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+          <div className="flex min-w-0 grow basis-full items-center gap-2.5 sm:grow-0 sm:basis-auto">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-200">
+              <FileSpreadsheet size={16} aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">এক্সেল নম্বরপত্র</p>
+              <p className="text-[11px] leading-tight text-slate-500">
+                সব শ্রেণি · ৬টি শিট · {activeTab.name} · {activeYear} শিক্ষাবর্ষ
+              </p>
+            </div>
+          </div>
+          <button type="button" className="btn-secondary h-9 grow basis-[46%] gap-1.5 rounded-lg px-3 py-0 text-[13px] sm:ml-2 sm:grow-0 sm:basis-auto" onClick={handleDownload} disabled={downloading || parsingUpload}>
             {downloading
               ? <><Spinner size="xs" tone="brand" label="এক্সেল তৈরি হচ্ছে…" /> তৈরি হচ্ছে…</>
-              : <><Download size={13} /> এক্সেল ডাউনলোড</>}
+              : <><Download size={14} /> এক্সেল ডাউনলোড</>}
           </button>
           <button
             type="button"
-            className="btn-primary btn-sm"
+            className="btn-primary h-9 grow basis-[46%] gap-1.5 rounded-lg px-3 py-0 text-[13px] sm:grow-0 sm:basis-auto"
             onClick={() => fileInputRef.current?.click()}
             disabled={isConsolidated || parsingUpload}
           >
             {parsingUpload
               ? <><Spinner size="xs" tone="white" label="ফাইল যাচাই হচ্ছে…" /> যাচাই হচ্ছে…</>
-              : <><Upload size={13} /> এক্সেল আপলোড</>}
+              : <><Upload size={14} /> এক্সেল আপলোড</>}
           </button>
           <input ref={fileInputRef} type="file" accept=".xlsx" className="hidden" onChange={handleUpload} aria-label="এক্সেল ফাইল আপলোড" />
-        </div>}
-      />
-      {isConsolidated ? (
-        <p className="mt-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-          বার্ষিক ফলাফল ট্যাব স্বয়ংক্রিয়ভাবে হিসাব হয়, তাই এখানে আপলোড নেই — অন্য তিনটি ট্যাবে নম্বর দিন।
-        </p>
-      ) : null}
-      {parsingUpload ? (
-        <p role="status" className="mt-2 flex items-center gap-2 rounded-lg bg-sky-50 p-2.5 text-[11px] font-semibold text-sky-800 dark:bg-sky-950/40 dark:text-sky-200">
-          <Spinner size="xs" tone="brand" label="এক্সেল ফাইল যাচাই হচ্ছে…" />
-          এক্সেল ফাইল পড়া ও যাচাই করা হচ্ছে… অপেক্ষা করুন।
-        </p>
-      ) : null}
-      {downloadNotice ? <p role="status" className="mt-2 rounded-lg bg-brand-50 p-2.5 text-[11px] font-semibold text-brand-800 dark:bg-brand-900/30 dark:text-brand-200">{downloadNotice}</p> : null}
-
-      {uploadInfo ? <p role="status" className="mt-2 rounded-lg bg-emerald-50 p-2.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200">{uploadInfo}</p> : null}
-      {uploadError ? <p role="alert" className="mt-2 rounded-lg bg-rose-50 p-2.5 text-[11px] font-semibold text-rose-800 dark:bg-rose-950/40 dark:text-rose-200"><b>আপলোড বাতিল:</b> {uploadError}</p> : null}
-    </Card>
-
-    <Card padded={false} className="min-w-0 no-print">
-      <div className="relative min-w-0 p-3 sm:p-4">
-        <CardHeader
-          title={`${CLASS_LABEL_MAP[classId]} · ${activeTab.name}`}
-          subtitle={isConsolidated
-            ? `১ম (${toBanglaNumber(weights.term1)}%) + ২য় (${toBanglaNumber(weights.term2)}%) + বার্ষিক (${toBanglaNumber(weights.annual)}%) অনুযায়ী চূড়ান্ত ফলাফল · মেধাক্রম ও নতুন রোল`
-            : `প্রতি বিষয়ে পূর্ণমান ${perSubjectFullMarksLabel} · মোট পূর্ণমান ${toBanglaNumber(totalFullMarks)} · পাস নম্বর ${toBanglaNumber(config.passMark)} · এই প্রান্তিকের পৃথক মেধাক্রম`}
-          action={<button
+          <span aria-hidden="true" className="hidden h-6 w-px bg-slate-200 lg:block dark:bg-slate-700" />
+          <button
             type="button"
-            className="btn-secondary btn-sm"
+            className="btn-secondary h-9 grow basis-[46%] gap-1.5 rounded-lg px-3 py-0 text-[13px] sm:grow-0 sm:basis-auto"
             onClick={handleDownloadList}
             disabled={downloadingList}
             title="পর্দার তালিকাটি হুবহু এক্সেলে ডাউনলোড করুন (৬ শ্রেণি, এই প্রান্তিকের ফাইল)"
           >
             {downloadingList
               ? <><Spinner size="xs" tone="brand" label="তালিকা তৈরি হচ্ছে…" /> তৈরি হচ্ছে…</>
-              : <><Download size={13} /> তালিকা ডাউনলোড</>}
-          </button>}
-        />
-        {!isConsolidated && activeTab.termId ? (
-          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
-            <label htmlFor="result-term-percent" className="text-sm font-bold text-slate-700 dark:text-slate-200">
-              গাঠনিক পারসেন্ট
-            </label>
-            <select
-              className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-bold dark:border-slate-600 dark:bg-slate-800"
-              aria-label="কোন বিষয়ের পারসেন্ট"
-              value={percentSubjectId}
-              disabled={percentLocked}
-              onChange={(event) => setPercentSubjectId(event.target.value)}
-            >
-              {percentSubjects.map((subject) => (
-                <option key={subject.id} value={subject.id}>{subject.name}</option>
-              ))}
-            </select>
-            <input
-              id="result-term-percent"
-              type="text"
-              inputMode="decimal"
-              className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-bold dark:border-slate-600 dark:bg-slate-800"
-              placeholder="০"
-              aria-label="গাঠনিক পারসেন্ট — কত কমবে বা কত হবে"
-              value={percentInput}
-              disabled={percentLocked}
-              onChange={(event) => setPercentInput(event.target.value)}
-            />
-            <label className="flex items-center gap-1.5 text-sm font-semibold text-slate-700 dark:text-slate-200">
-              <input
-                type="checkbox"
-                checked={percentRoundFigure}
-                disabled={percentLocked}
-                onChange={(event) => setPercentRoundFigure(event.target.checked)}
-                className="h-4 w-4 accent-brand-700"
-              />
-              রাউন্ড ফিগার
-            </label>
-            <button
-              type="button"
-              disabled={percentLocked || savingPercent}
-              onClick={applySubjectPercent}
-              className="rounded-lg bg-brand-700 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"
-            >
-              {savingPercent ? 'প্রয়োগ হচ্ছে…' : 'প্রয়োগ করুন'}
-            </button>
-            <span className="text-xs text-slate-500">
-              ১০০-এর কম লিখলে তত পারসেন্ট কমবে (৫০=অর্ধেক, ২৫=২৫% কম)। ১০০ লিখলে একই থাকবে। ১০০-এর বেশি লিখলে তত পারসেন্ট হবে (১২৫=২৫% বেশি, ২০০=দ্বিগুণ)। মূল ঘরের নম্বরই বদলে যাবে এবং ডাটাবেসে সংরক্ষণ হবে।
-            </span>
+              : <><Download size={14} /> তালিকা ডাউনলোড</>}
+          </button>
+          <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
+            <Badge tone="brand">{toBanglaNumber(config.subjects.length)} বিষয় · {toBanglaNumber(config.subjects.reduce((sum, subject) => sum + subject.fullMarks, 0))} পূর্ণমান</Badge>
+            <Badge tone={weightsAreClean(config.weights) ? 'emerald' : 'amber'}>পাস {toBanglaNumber(config.passMark)}</Badge>
+            <Badge tone="amber">গোল্ডেন {toBanglaNumber(goldenCount)}</Badge>
+            <Badge tone="emerald">উত্তীর্ণ {toBanglaNumber(passedCount)}</Badge>
           </div>
+        </div>
+
+        {isConsolidated ? (
+          <p className="mt-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            বার্ষিক ফলাফল ট্যাব স্বয়ংক্রিয়ভাবে হিসাব হয়, তাই এখানে আপলোড নেই — অন্য তিনটি ট্যাবে নম্বর দিন।
+          </p>
         ) : null}
+        {parsingUpload ? (
+          <p role="status" className="mt-2 flex items-center gap-2 rounded-lg bg-sky-50 px-2.5 py-2 text-[11px] font-semibold text-sky-800 dark:bg-sky-950/40 dark:text-sky-200">
+            <Spinner size="xs" tone="brand" label="এক্সেল ফাইল যাচাই হচ্ছে…" />
+            এক্সেল ফাইল পড়া ও যাচাই করা হচ্ছে… অপেক্ষা করুন।
+          </p>
+        ) : null}
+        {downloadNotice ? <p role="status" className="mt-2 rounded-lg bg-brand-50 px-2.5 py-2 text-[11px] font-semibold text-brand-800 dark:bg-brand-900/30 dark:text-brand-200">{downloadNotice}</p> : null}
+        {uploadInfo ? <p role="status" className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200">{uploadInfo}</p> : null}
+        {uploadError ? <p role="alert" className="mt-2 rounded-lg bg-rose-50 px-2.5 py-2 text-[11px] font-semibold text-rose-800 dark:bg-rose-950/40 dark:text-rose-200"><b>আপলোড বাতিল:</b> {uploadError}</p> : null}
+      </div>
+    </Card>
+
+    <Card padded={false} className="min-w-0 no-print">
+      <div className="relative min-w-0 p-2.5 sm:p-3">
+        {/* গ্রিড হেডার + গাঠনিক পারসেন্ট এক সারিতে */}
+        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-extrabold leading-tight text-slate-900 dark:text-slate-100">
+              {CLASS_LABEL_MAP[classId]} · {activeTab.name}
+            </h2>
+            <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+              {isConsolidated
+                ? `১ম (${toBanglaNumber(weights.term1)}%) + ২য় (${toBanglaNumber(weights.term2)}%) + বার্ষিক (${toBanglaNumber(weights.annual)}%) অনুযায়ী চূড়ান্ত ফলাফল · মেধাক্রম ও নতুন রোল`
+                : `প্রতি বিষয়ে পূর্ণমান ${perSubjectFullMarksLabel} · মোট পূর্ণমান ${toBanglaNumber(totalFullMarks)} · পাস নম্বর ${toBanglaNumber(config.passMark)} · এই প্রান্তিকের পৃথক মেধাক্রম`}
+            </p>
+          </div>
+          {!isConsolidated && activeTab.termId ? (
+            <div className="ml-auto flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800/60">
+              <label htmlFor="result-term-percent" className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                গাঠনিক পারসেন্ট
+              </label>
+              <select
+                className="h-8 rounded-lg border border-slate-300 bg-white px-2 py-0 text-[13px] font-bold dark:border-slate-600 dark:bg-slate-800"
+                aria-label="কোন বিষয়ের পারসেন্ট"
+                value={percentSubjectId}
+                disabled={percentLocked}
+                onChange={(event) => setPercentSubjectId(event.target.value)}
+              >
+                {percentSubjects.map((subject) => (
+                  <option key={subject.id} value={subject.id}>{subject.name}</option>
+                ))}
+              </select>
+              <input
+                id="result-term-percent"
+                type="text"
+                inputMode="decimal"
+                className="h-8 w-16 rounded-lg border border-slate-300 bg-white px-2 py-0 text-[13px] font-bold dark:border-slate-600 dark:bg-slate-800"
+                placeholder="০"
+                aria-label="গাঠনিক পারসেন্ট — কত কমবে বা কত হবে"
+                value={percentInput}
+                disabled={percentLocked}
+                onChange={(event) => setPercentInput(event.target.value)}
+              />
+              <label className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={percentRoundFigure}
+                  disabled={percentLocked}
+                  onChange={(event) => setPercentRoundFigure(event.target.checked)}
+                  className="h-4 w-4 accent-brand-700"
+                />
+                রাউন্ড ফিগার
+              </label>
+              <button
+                type="button"
+                disabled={percentLocked || savingPercent}
+                onClick={applySubjectPercent}
+                className="h-8 rounded-lg bg-brand-700 px-3 text-xs font-bold text-white transition hover:bg-brand-800 disabled:opacity-50"
+              >
+                {savingPercent ? 'প্রয়োগ হচ্ছে…' : 'প্রয়োগ করুন'}
+              </button>
+            </div>
+          ) : null}
+          {!isConsolidated && activeTab.termId ? (
+            <p
+              className="w-full text-[11px] leading-snug text-slate-500 sm:text-right"
+              title="১০০-এর কম লিখলে তত পারসেন্ট কমবে (৫০=অর্ধেক, ২৫=২৫% কম)। ১০০ লিখলে একই থাকবে। ১০০-এর বেশি লিখলে তত পারসেন্ট হবে (১২৫=২৫% বেশি, ২০০=দ্বিগুণ)। মূল ঘরের নম্বরই বদলে যাবে এবং ডাটাবেসে সংরক্ষণ হবে।"
+            >
+              ৫০=অর্ধেক · ২৫=২৫% কম · ১০০=একই · ১২৫=২৫% বেশি · ২০০=দ্বিগুণ — মূল ঘরের নম্বরই বদলে ডাটাবেসে সংরক্ষণ হবে
+            </p>
+          ) : null}
+        </div>
         {switching || isHydrating ? (
           <p
             role="status"
-            className="mb-2 inline-flex items-center gap-2 rounded-lg bg-brand-50 px-2.5 py-1.5 text-[11px] font-bold text-brand-800 dark:bg-brand-900/40 dark:text-brand-200"
+            className="absolute right-3 top-3 z-30 inline-flex items-center gap-2 rounded-lg border border-brand-100 bg-brand-50 px-2.5 py-1.5 text-[11px] font-bold text-brand-800 shadow-md dark:border-brand-900/60 dark:bg-brand-900/40 dark:text-brand-200"
           >
             <Spinner size="xs" tone={isHydrating ? 'rainbow' : 'brand'} label={isHydrating ? 'ডেটা লোড হচ্ছে…' : 'ফলাফল হিসাব হচ্ছে…'} />
             {isHydrating ? 'ডেটা লোড হচ্ছে…' : 'ফলাফল হিসাব হচ্ছে…'}
@@ -857,7 +889,7 @@ export default function ResultsPage() {
         */}
         <div className={!isReadOnly && isClassLocked(classId) ? 'locked-view' : undefined}>
           {!isReadOnly && isClassLocked(classId) ? (
-            <p role="status" className="mb-3 flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-100 px-3 py-2 text-[11px] font-bold text-slate-900">
+            <p role="status" className="mb-2 flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-[11px] font-bold text-slate-900">
               <Lock size={13} aria-hidden="true" /> এই শ্রেণির কার্যক্রম সম্পূর্ণ — শুধু দেখা যাবে। কিছুই এডিট করা যাবে না।
             </p>
           ) : null}
