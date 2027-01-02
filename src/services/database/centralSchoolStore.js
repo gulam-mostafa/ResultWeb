@@ -2264,7 +2264,7 @@ export async function registerSchoolTeacher(schoolId, member, { founder = false 
       }
       return { synced: pointer.synced !== false, member: migrated, created: true };
     }
-    // Migration refused (e.g. legacy-only school): keep using the legacy record.
+    // Migration refused (e.g. legacy-only school): keep using the legacy record..
     const pointer = await syncTeacherUserPointer(schoolId, legacyRecord, location);
     return { synced: pointer.synced !== false, member: legacyRecord, created: false };
   }
