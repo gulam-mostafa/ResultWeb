@@ -140,7 +140,8 @@ export default function GridPinnedBar({
       let tabRects = [];
       let studentWidth = 0;
       if (headerRow && tabs.length) {
-        const ths = [...headerRow.querySelectorAll('th')];
+        // data-spacer = গ্রিডের শেষের স্ক্রল-জায়গা, ট্যাব নয় — গণনায় ধরা হয় না।
+        const ths = [...headerRow.querySelectorAll('th:not([data-spacer])')];
         if (ths.length - 1 === tabs.length) {
           studentWidth = Math.round(ths[0].getBoundingClientRect().width);
           tabRects = tabs.map((tab, i) => {
@@ -165,7 +166,7 @@ export default function GridPinnedBar({
         const subjectRect = subjectRow.getBoundingClientRect();
         subjectBottom = subjectRect.bottom;
         subjectHeight = Math.round(subjectRect.height);
-        const ths = [...subjectRow.querySelectorAll('th')];
+        const ths = [...subjectRow.querySelectorAll('th:not([data-spacer])')];
         if (ths.length === subjectCells.length) {
           subjectRects = subjectCells.map((cell, i) => {
             const rect = ths[i].getBoundingClientRect();
@@ -235,6 +236,10 @@ export default function GridPinnedBar({
       ? new ResizeObserver(measure)
       : null;
     observer?.observe(wrap);
+    // টেবিলের ভেতরের মোড়কটিও দেখা হয় — শেষের স্ক্রল-জায়গা (শেষ কলাম
+    // শিক্ষার্থী কলামের পাশে আনার জন্য) বদলালে scrollWidth বদলায়, আর
+    // উপরের বারের ট্র্যাকও সেই মাপে আপডেট হতে হয়।
+    if (wrap.firstElementChild) observer?.observe(wrap.firstElementChild);
     const headerRowEl = headerRowRef?.current;
     if (headerRowEl) observer?.observe(headerRowEl);
     const subjectRowEl = subjectRowRef?.current;

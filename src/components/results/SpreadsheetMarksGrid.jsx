@@ -43,6 +43,17 @@ import GridPinnedBar from './GridPinnedBar.jsx';
  * • Remarks are opened ONLY from the dedicated মন্তব্য column / remark button
  *   (`onShowRemark`) — a name click never hijacks remark editing.
  *
+ * • বিষয় অনুযায়ী পাশাপাশি (টিক অপশন, localStorage-এ মনে থাকে): টিক দিলে প্রতি
+ *   বিষয়ের গাঠনিক+সামষ্টিক পাশাপাশি আসে (বাংলা গা, বাংলা সা, গণিত গা, …),
+ *   উপরে বিষয়ের গ্রুপ হেডার আর নিচে গাঠনিক/সামষ্টিক সাব-লেবেল থাকে; টিক না
+ *   দিলে আগের গ্রুপ করা সাজানোই থাকে। দুই সাজানোতেই একই ঘর/কী, তাই টিক
+ *   বদলালে লেখা নম্বর হারায় না।
+ * • অটো এগিয়ে যাওয়া: নির্দিষ্ট ডিজিট (১/২/৩, ডিফল্ট ২) লিখলেই ফোকাস ডানে/
+ *   নিচে/বামে পরের সম্পাদনযোগ্য ঘরে যায় (বন্ধও করা যায়; localStorage)।
+ * • টেবিলের শেষে মাপা অতিরিক্ত স্ক্রল-জায়গা থাকে, যাতে উপরের স্ক্রল বার
+ *   একদম শেষে টানলে শেষ নম্বর কলামটি আটকে-থাকা শিক্ষার্থী কলামের ঠিক
+ *   পাশে এসে দাঁড়ায় — নাম দেখে শেষ বিষয়ের নম্বর দেওয়া যায়।
+ *
  * Every typed value is committed WITH its term id — `setMark(studentId, fieldKey,
  * termId, value)` — so moving to another cell can never wipe a previously entered
  * cell. A committed value stays pinned locally until the store echoes it back, so the
@@ -121,6 +132,26 @@ const remarkPreview = (text) => {
 /** The three renderable groups, in display order. */
 const GROUP_ORDER = ['formative', 'summative', 'single'];
 
+/** localStorage কী — শিক্ষকের পছন্দ এই ব্রাউজারেই মনে থাকে। */
+const PAIRED_STORAGE_KEY = 'result-grid-paired-subjects';
+const AUTO_DIRECTION_STORAGE_KEY = 'result-grid-auto-advance-direction';
+const AUTO_DIGITS_STORAGE_KEY = 'result-grid-auto-advance-digits';
+
+const readStored = (key) => {
+  try { return window.localStorage?.getItem(key) ?? null; } catch { return null; }
+};
+const writeStored = (key, value) => {
+  try { window.localStorage?.setItem(key, value); } catch { /* প্রাইভেট মোডে না থাকলেও চলবে */ }
+};
+
+/** ইংরেজি/বাংলা ডিজিটের সংখ্যা (দশমিক বিন্দু গণনায় আসে না)। */
+const digitCount = (text) => (String(text ?? '').match(/[0-9\u09E6-\u09EF]/g) ?? []).length;
+
+/** ঘরের গ্রুপ কী — গাঠনিক/সামষ্টিক/একক। */
+const groupKeyOf = (field) => (field?.component === 'formative'
+  ? 'formative'
+  : field?.component === 'summative' ? 'summative' : 'single');
+
 
 export default function SpreadsheetMarksGrid({
   students = [],
@@ -178,6 +209,38 @@ export default function SpreadsheetMarksGrid({
   const headerRowRef = useRef(null);
   /** The thead subject-header row — pinned below the tabs once IT scrolls past. */
   const subjectRowRef = useRef(null);
+  /** পুরো গ্রিডের রুট — দৃশ্যমান (ডেস্কটপ/মোবাইল) ইনপুট খুঁজতে। */
+  const rootRef = useRef(null);
+  const tableRef = useRef(null);
+  /**
+   * বিষয় অনুযায়ী গাঠনিক+সামষ্টিক পাশাপাশি দেখানো হবে কি না (ডিফল্ট: না —
+   * আগের গ্রুপ করা সাজানো)। পছন্দ localStorage-এ থাকে।
+   */
+  const [paired, setPaired] = useState(() => readStored(PAIRED_STORAGE_KEY) === '1');
+  /**
+   * অটো এগিয়ে যাওয়া: দিক (ডিফল্ট ডানে) ও ডিজিট সংখ্যা (ডিফল্ট ২)।
+   * 'off' = বন্ধ। পছন্দ localStorage-এ থাকে।
+   */
+  const [autoDirection, setAutoDirection] = useState(() => {
+    const stored = readStored(AUTO_DIRECTION_STORAGE_KEY);
+    return ['right', 'down', 'left', 'off'].includes(stored) ? stored : 'right';
+  });
+  const [autoDigits, setAutoDigits] = useState(() => {
+    const stored = Number(readStored(AUTO_DIGITS_STORAGE_KEY));
+    return [1, 2, 3].includes(stored) ? stored : 2;
+  });
+  /** চলতি ঘরে কয়টি ডিজিট লেখা হয়েছে (ফোকাস বদলালেই শূন্য থেকে)। */
+  const typedRef = useRef({ key: null, count: 0 });
+  /**
+   * টেবিলের শেষের অতিরিক্ত স্ক্রল-জায়গা (px): স্ক্রল বার একদম শেষে টানলে
+   * শেষ নম্বর কলাম আটকে-থাকা শিক্ষার্থী কলামের ঠিক পাশে আসে। মাপা হয়
+   * রেন্ডারের পর (নিচের effect); টেবিল ভিউপোর্টে পুরো ধরে গেলে ০।
+   */
+  const [endSpacer, setEndSpacer] = useState(0);
+
+  useEffect(() => { writeStored(PAIRED_STORAGE_KEY, paired ? '1' : '0'); }, [paired]);
+  useEffect(() => { writeStored(AUTO_DIRECTION_STORAGE_KEY, autoDirection); }, [autoDirection]);
+  useEffect(() => { writeStored(AUTO_DIGITS_STORAGE_KEY, String(autoDigits)); }, [autoDigits]);
 
   /**
    * Brief "সংরক্ষণ হয়েছে" confirmation after the "সংরক্ষণ হচ্ছে…" spinner clears.
@@ -255,6 +318,34 @@ export default function SpreadsheetMarksGrid({
   }, [config, fields]);
 
   const ordered = columnGroups.ordered;
+
+  /**
+   * বিষয় অনুযায়ী কলাম: প্রতি বিষয়ের ঘরগুলো (গাঠনিক → সামষ্টিক → একক)
+   * পাশাপাশি। পাশাপাশি-সাজানোতে এটাই প্রদর্শন ক্রম; গ্রুপ-সাজানোতে
+   * `ordered`। দুই ক্রমেই একই ঘর, একই কী — শুধু সাজানো বদলায়।
+   */
+  const subjectColumns = useMemo(() => {
+    const subjects = Array.isArray(config?.subjects) ? config.subjects : [];
+    const componentOrder = { formative: 0, summative: 1, total: 2 };
+    return subjects
+      .filter((subject) => subject?.id)
+      .map((subject) => ({
+        subject,
+        fields: fields
+          .filter((field) => field.subjectId === subject.id)
+          .map((field) => ({ ...field, subject }))
+          .sort((a, b) => (componentOrder[a.component] ?? 2) - (componentOrder[b.component] ?? 2)),
+      }))
+      .filter((entry) => entry.fields.length > 0);
+  }, [config, fields]);
+
+  /** পাশাপাশি অপশন শুধু তখনই অর্থবহ যখন গাঠনিক ও সামষ্টিক দুটোই আছে। */
+  const canPair = columnGroups.formative.length > 0 && columnGroups.summative.length > 0;
+  const pairedLayout = paired && canPair;
+  const displayColumns = useMemo(
+    () => (pairedLayout ? subjectColumns.flatMap((entry) => entry.fields) : ordered),
+    [pairedLayout, subjectColumns, ordered],
+  );
 
   /**
    * Commits one typed cell WITH the active term id — this is the fix for previously
@@ -379,14 +470,21 @@ export default function SpreadsheetMarksGrid({
       - (Number(b.student?.roll) || Number.MAX_SAFE_INTEGER));
   }, [rows, sortMode]);
 
+  /**
+   * দৃশ্যমান নম্বর-ঘরগুলো প্রদর্শন ক্রমে — ডেস্কটপে টেবিলের ঘর, মোবাইলে
+   * কার্ডের ঘর (অন্যটি `display:none`, তাই offsetParent থাকে না)।
+   */
+  const visibleInputs = useCallback(() => [...(rootRef.current?.querySelectorAll('input[data-grid]') ?? [])]
+    .filter((input) => input.offsetParent !== null), []);
+
   /** Arrow/Tab/Enter navigation over the whole grid (row-major, Excel-like). */
   const move = useCallback((event) => {
     const { key } = event;
     if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', 'Tab'].includes(key)) return;
-    const inputs = [...(gridRef.current?.querySelectorAll('input[data-grid]') ?? [])];
+    const inputs = visibleInputs();
     const index = inputs.indexOf(event.currentTarget);
     if (index < 0) return;
-    const width = Math.max(1, ordered.length);
+    const width = Math.max(1, displayColumns.length);
     let delta = 0;
     if (key === 'ArrowDown') delta = width;
     else if (key === 'ArrowUp') delta = -width;
@@ -398,7 +496,74 @@ export default function SpreadsheetMarksGrid({
     const target = inputs[Math.max(0, Math.min(inputs.length - 1, index + delta))];
     target?.focus?.();
     target?.select?.();
-  }, [ordered.length]);
+  }, [displayColumns.length, visibleInputs]);
+
+  /**
+   * অটো এগিয়ে যাওয়া — চলতি ঘর থেকে নির্দিষ্ট দিকে পরের সম্পাদনযোগ্য
+   * ঘরে ফোকাস (লক/ডিজেবল ঘর পেরিয়ে যায়)। সারি/কলামের শেষে থেমে যায়,
+   * ঘুরে (wrap) আসে না। নতুন ঘরের লেখা সিলেক্ট থাকে, যাতে সরাসরি
+   * ওভাররাইট করা যায়।
+   */
+  const advanceFrom = useCallback((currentInput) => {
+    if (autoDirection === 'off' || !currentInput) return;
+    const inputs = visibleInputs();
+    const index = inputs.indexOf(currentInput);
+    if (index < 0) return;
+    const width = Math.max(1, displayColumns.length);
+    const row = Math.floor(index / width);
+    const column = index % width;
+    let target = null;
+    if (autoDirection === 'right' || autoDirection === 'left') {
+      const step = autoDirection === 'right' ? 1 : -1;
+      for (let i = index + step; i >= 0 && i < inputs.length && Math.floor(i / width) === row; i += step) {
+        if (!inputs[i].disabled) { target = inputs[i]; break; }
+      }
+    } else if (autoDirection === 'down') {
+      for (let i = index + width; i < inputs.length; i += width) {
+        if (!inputs[i].disabled) { target = inputs[i]; break; }
+      }
+    }
+    if (target) {
+      target.focus();
+      target.select?.();
+    }
+  }, [autoDirection, displayColumns.length, visibleInputs]);
+
+  /**
+   * ঘরে লেখা — আগের মতোই ড্রাফট বসে; সঙ্গে অটো-এগিয়ে-যাওয়ার ডিজিট
+   * গণনা: শুধু নতুন লেখা ডিজিট গণনায় আসে (বাংলা ডিজিটও, দশমিক বিন্দু
+   * নয়)। সিলেক্ট করা লেখা ওভাররাইট করলে গণনা নতুন করে শুরু হয়
+   * (ফোকাসে শূন্য করা থাকে), ব্যাকস্পেসে গণনা এক কমে — ব্যাকস্পেসে
+   * কখনো ফোকাস সরে না। গণনা সেটিংয়ে পৌঁছালেই পরের ঘরে যায়; বর্তমান
+   * ঘরটি blur-এ আগের নিয়মেই সেভ হয়।
+   */
+  const handleCellChange = useCallback((key, event) => {
+    const previous = draftsRef.current[key] ?? '';
+    const nextValue = event.target.value;
+    changeDraft(key, nextValue);
+    if (autoDirection === 'off') return;
+    if (typedRef.current.key !== key) typedRef.current = { key, count: 0 };
+    const native = event.nativeEvent ?? {};
+    const inputType = native.inputType ?? '';
+    if (inputType.startsWith('delete')) {
+      typedRef.current.count = Math.max(0, typedRef.current.count - 1);
+      return;
+    }
+    let added = 0;
+    if (typeof native.data === 'string' && native.data !== '') {
+      added = digitCount(native.data);
+    } else if (nextValue !== previous) {
+      // পেস্ট/IME: নতুন ডিজিটের পার্থক্য; ওভাররাইট পেস্টে পুরো নতুন মান।
+      const diff = digitCount(nextValue) - digitCount(previous);
+      added = diff > 0 ? diff : digitCount(nextValue);
+    }
+    if (added <= 0) return;
+    typedRef.current.count += added;
+    if (typedRef.current.count >= autoDigits) {
+      typedRef.current = { key: null, count: 0 };
+      advanceFrom(event.currentTarget);
+    }
+  }, [advanceFrom, autoDigits, autoDirection, changeDraft]);
 
   /** `{ [studentId]: { [subjectId]: {formative, summative, total} } }` of this tab. */
   const entries = useMemo(() => {
@@ -485,6 +650,9 @@ export default function SpreadsheetMarksGrid({
           value={value}
           onFocus={(event) => {
             editingKey.current = key;
+            // নতুন ঘরে ডিজিট গণনা শূন্য থেকে — সিলেক্ট করা লেখা
+            // ওভাররাইট করলে গণনা তাজা ডিজিট দিয়েই হয়।
+            typedRef.current = { key, count: 0 };
             if (!Object.prototype.hasOwnProperty.call(draftsRef.current, key)) {
               // ঘরে কার্যকর নম্বরই দেখায় — ক্লিক করলেও সেই নম্বরটাই বসে
               // (কাঁচা নম্বর নয়), নইলে ক্লিকে নম্বর বদলে যেত। সেভের সময়
@@ -496,7 +664,7 @@ export default function SpreadsheetMarksGrid({
               changeDraft(key, shown);
             }
           }}
-          onChange={(event) => changeDraft(key, event.target.value)}
+          onChange={(event) => handleCellChange(key, event)}
           onBlur={(event) => commitCell(student.id, field.key, event.currentTarget.value, entry)}
           onKeyDown={move}
         />
@@ -533,16 +701,35 @@ export default function SpreadsheetMarksGrid({
   /** Trailing result columns (মোট … মন্তব্য) — the ফলাফল তৈরি section. */
   const resultColumnCount = 4 + (showNewRoll ? 1 : 0) + 1;
 
-  /** Section tabs for the pinned bar — same order as the in-table group header row. */
-  const pinnedTabs = useMemo(
-    () => [...activeGroups, 'result'].map((groupKey) => ({
+  /**
+   * Section tabs for the pinned bar — same order as the in-table group header row.
+   * পাশাপাশি-সাজানোতে ট্যাব হয় প্রতি বিষয় (ক্লিকে সেই বিষয়ের জোড়া মাঝখানে
+   * আসে) — হেডার সারির ঘরসংখ্যার সঙ্গে মিলিয়ে।
+   */
+  const pinnedTabs = useMemo(() => {
+    if (pairedLayout) {
+      return [
+        ...subjectColumns.map(({ subject, fields: subjectFields }) => ({
+          key: `subject:${subject.id}`,
+          label: subject.name,
+          hint: subjectFields.map((field) => GROUP_STYLE[groupKeyOf(field)].label.replace(' মূল্যায়ন', '')).join(' + '),
+          head: 'mark-group-head-single',
+        })),
+        {
+          key: 'result',
+          label: GROUP_STYLE.result.label,
+          hint: GROUP_STYLE.result.hint,
+          head: GROUP_STYLE.result.head,
+        },
+      ];
+    }
+    return [...activeGroups, 'result'].map((groupKey) => ({
       key: groupKey,
       label: GROUP_STYLE[groupKey].label,
       hint: GROUP_STYLE[groupKey].hint,
       head: GROUP_STYLE[groupKey].head,
-    })),
-    [activeGroups, resultColumnCount],
-  );
+    }));
+  }, [activeGroups, pairedLayout, subjectColumns]);
 
   /**
    * Subject-header cells for the pinned bar — same order, labels and tints as the
@@ -550,12 +737,19 @@ export default function SpreadsheetMarksGrid({
    * The pinned bar measures each cell's real offset/width from the row itself.
    */
   const subjectCells = useMemo(() => {
-    const cells = activeGroups.flatMap((groupKey) => columnGroups[groupKey].map((field) => ({
-      key: `subject-${field.key}`,
-      label: field.subject?.name ?? field.subjectName ?? '',
-      sub: `(${toBanglaNumber(fieldLimit(field))})`,
-      className: clsx(GROUP_STYLE[groupKey].cell, GROUP_STYLE[groupKey].edge),
-    })));
+    // পাশাপাশি-সাজানোতে সাবজেক্ট সারিতে বিষয়ের নামের বদলে গাঠনিক/সামষ্টিক
+    // সাব-লেবেল থাকে (বিষয়ের নাম উপরের গ্রুপ হেডারে) — পিনড কপিও তাই।
+    const cells = displayColumns.map((field) => {
+      const groupKey = groupKeyOf(field);
+      return {
+        key: `subject-${field.key}`,
+        label: pairedLayout
+          ? (field.component === 'formative' ? 'গাঠনিক' : field.component === 'summative' ? 'সামষ্টিক' : 'একক')
+          : (field.subject?.name ?? field.subjectName ?? ''),
+        sub: `(${toBanglaNumber(fieldLimit(field))})`,
+        className: clsx(GROUP_STYLE[groupKey].cell, GROUP_STYLE[groupKey].edge),
+      };
+    });
     const resultCells = [
       { key: 'subject-result-total', label: 'মোট', sub: '', className: clsx(GROUP_STYLE.result.cell, GROUP_STYLE.result.edge) },
       { key: 'subject-result-gpa', label: 'GPA', sub: '', className: GROUP_STYLE.result.cell },
@@ -567,7 +761,48 @@ export default function SpreadsheetMarksGrid({
     }
     resultCells.push({ key: 'subject-result-remark', label: 'মন্তব্য', sub: '', className: GROUP_STYLE.result.cell });
     return [...cells, ...resultCells];
-  }, [activeGroups, columnGroups, showNewRoll]);
+  }, [displayColumns, pairedLayout, showNewRoll]);
+
+  /**
+   * শেষের স্ক্রল-জায়গা মাপা: উপরের স্ক্রল বার একদম শেষে টানলে শেষ নম্বর
+   * কলামটি আটকে-থাকা শিক্ষার্থী কলামের ঠিক পাশে আসতে হবে। দরকারি
+   * অতিরিক্ত জায়গা = দৃশ্যমান প্রস্থ − শিক্ষার্থী কলাম − (শেষ নম্বর
+   * কলামের শুরু থেকে টেবিলের শেষ পর্যন্ত অংশ)। টেবিল পুরো ধরে গেলে
+   * (স্ক্রলই লাগে না) জায়গা ০। জানালা/কলাম বদলালে আবার মাপা হয়।
+   */
+  useEffect(() => {
+    const wrap = tableWrapRef.current;
+    const table = tableRef.current;
+    if (!wrap || !table) return undefined;
+    const measure = () => {
+      const nameTh = table.querySelector('thead th');
+      const inputs = table.querySelectorAll('tbody tr:first-child input[data-grid]');
+      const lastInput = inputs[inputs.length - 1];
+      if (!nameTh || !lastInput) { setEndSpacer(0); return; }
+      const wrapRect = wrap.getBoundingClientRect();
+      const tableRect = table.getBoundingClientRect();
+      const nameWidth = nameTh.getBoundingClientRect().width;
+      const lastLeft = lastInput.closest('td').getBoundingClientRect().left
+        - wrapRect.left + wrap.scrollLeft;
+      const spacerWidth = table.querySelector('th[data-spacer]')?.getBoundingClientRect().width ?? 0;
+      const tableWidth = tableRect.width - spacerWidth;
+      const needed = tableWidth > wrap.clientWidth
+        ? Math.max(0, Math.round(wrap.clientWidth - nameWidth - (tableWidth - lastLeft)))
+        : 0;
+      setEndSpacer((previous) => (previous === needed ? previous : needed));
+    };
+    measure();
+    const raf = requestAnimationFrame(measure);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    observer?.observe(wrap);
+    observer?.observe(table);
+    window.addEventListener('resize', measure);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [pairedLayout, displayColumns.length, safeStudents.length]);
 
   /**
    * Click a section header → scroll the grid so that section sits in the MIDDLE of
@@ -619,9 +854,25 @@ export default function SpreadsheetMarksGrid({
     </button>
   );
 
+  /** পাশাপাশি-সাজানোতে বিষয়ের গ্রুপ হেডার — ক্লিকে বিষয়ের জোড়া মাঝখানে আসে। */
+  const renderSubjectHeader = ({ subject, fields: subjectFields }) => (
+    <button
+      type="button"
+      onClick={() => centerSection(`subject:${subject.id}`)}
+      className="block w-full cursor-pointer rounded-md px-1 py-0.5 transition hover:bg-white/40 hover:underline hover:underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/60 dark:hover:bg-white/10"
+      title={`${subject.name} — ক্লিক করলে এই বিষয় মাঝখানে আসবে`}
+      aria-label={`${subject.name} মাঝখানে দেখুন`}
+    >
+      {subject.name}
+      <span className="ml-1 block text-[10px] font-normal opacity-80">
+        {subjectFields.map((field) => (field.component === 'formative' ? 'গাঠনিক' : field.component === 'summative' ? 'সামষ্টিক' : 'একক')).join(' + ')}
+      </span>
+    </button>
+  );
+
   return (
-    <div className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-700">
-      {onSortModeChange ? (
+    <div ref={rootRef} className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-700">
+      {onSortModeChange || canPair || !disabled ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 dark:border-slate-800">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-slate-500">
             <Info size={12} aria-hidden="true" />
@@ -636,6 +887,51 @@ export default function SpreadsheetMarksGrid({
               </span>
             ) : null}
           </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            {canPair ? (
+              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-brand-700"
+                  checked={paired}
+                  onChange={(event) => setPaired(event.target.checked)}
+                />
+                বিষয় অনুযায়ী গাঠনিক+সামষ্টিক পাশাপাশি
+              </label>
+            ) : null}
+            {!disabled ? (
+              <>
+                <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  অটো এগিয়ে যান
+                  <select
+                    className="input-base w-24 py-1 text-xs"
+                    value={autoDirection}
+                    onChange={(event) => setAutoDirection(event.target.value)}
+                    aria-label="অটো এগিয়ে যাওয়ার দিক"
+                  >
+                    <option value="right">ডানে</option>
+                    <option value="down">নিচে</option>
+                    <option value="left">বামে</option>
+                    <option value="off">বন্ধ</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <select
+                    className="input-base w-24 py-1 text-xs"
+                    value={autoDigits}
+                    onChange={(event) => setAutoDigits(Number(event.target.value))}
+                    aria-label="অটো এগিয়ে যাওয়ার ডিজিট সংখ্যা"
+                    disabled={autoDirection === 'off'}
+                  >
+                    <option value={1}>১ ডিজিট</option>
+                    <option value={2}>২ ডিজিট</option>
+                    <option value={3}>৩ ডিজিট</option>
+                  </select>
+                  লিখলেই
+                </label>
+              </>
+            ) : null}
+          {onSortModeChange ? (
           <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
             <ArrowDownUp size={13} aria-hidden="true" /> ক্রম
             <select
@@ -648,6 +944,8 @@ export default function SpreadsheetMarksGrid({
               <option value="merit">মেধাক্রম</option>
             </select>
           </label>
+          ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -674,11 +972,19 @@ export default function SpreadsheetMarksGrid({
         label="নম্বর গ্রিড পাশে স্ক্রল করুন"
       />
       <div ref={tableWrapRef} className="hidden max-w-full overflow-x-auto grid-scroll-hidden md:block">
-        <table className="table-base min-w-[980px]">
+        <table ref={tableRef} className="table-base min-w-[980px]">
           <thead>
             <tr ref={headerRowRef}>
-              <th rowSpan={2} className="sticky left-0 top-0 z-20">শিক্ষার্থী / রোল</th>
-              {activeGroups.map((groupKey) => (
+              <th rowSpan={2} style={{ zIndex: 30 }} className="sticky left-0 top-0 shadow-[4px_0_6px_-4px_rgba(15,23,42,0.25)]">শিক্ষার্থী / রোল</th>
+              {pairedLayout ? subjectColumns.map((entry) => (
+                <th
+                  key={`subject-group-${entry.subject.id}`}
+                  colSpan={entry.fields.length}
+                  className={clsx('top-0 z-20 text-center', GROUP_STYLE.single.head, GROUP_STYLE.single.edge)}
+                >
+                  {renderSubjectHeader(entry)}
+                </th>
+              )) : activeGroups.map((groupKey) => (
                 <th
                   key={`group-${groupKey}`}
                   colSpan={columnGroups[groupKey].length}
@@ -694,25 +1000,47 @@ export default function SpreadsheetMarksGrid({
               >
                 {renderGroupHeader('result')}
               </th>
+              {/* শেষের স্ক্রল-জায়গা: স্ক্রল বার একদম শেষে টানলে শেষ নম্বর
+                  কলাম শিক্ষার্থী কলামের ঠিক পাশে আসে (endSpacer মাপা)।
+                  পিনড বার এই ঘরটি গণনায় ধরে না (data-spacer)। */}
+              <th
+                data-spacer="true"
+                aria-hidden="true"
+                className="border-0 bg-transparent p-0"
+                style={{ width: endSpacer, minWidth: endSpacer, maxWidth: endSpacer }}
+              />
             </tr>
             <tr ref={subjectRowRef}>
-              {activeGroups.flatMap((groupKey) => columnGroups[groupKey].map((field) => (
-                <th
-                  key={`head-${field.key}`}
-                  data-section={groupKey}
-                  className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE[groupKey].cell, GROUP_STYLE[groupKey].edge)}
-                  title={`${field.subject?.name ?? field.subjectName} · ${field.label}`}
-                >
-                  <span className="block max-w-24 truncate">{field.subject?.name ?? field.subjectName}</span>
-                  <span className="block text-[10px] font-normal opacity-70">({toBanglaNumber(fieldLimit(field))})</span>
-                </th>
-              )))}
+              {displayColumns.map((field) => {
+                const groupKey = groupKeyOf(field);
+                return (
+                  <th
+                    key={`head-${field.key}`}
+                    data-section={pairedLayout ? `subject:${field.subjectId}` : groupKey}
+                    className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE[groupKey].cell, GROUP_STYLE[groupKey].edge)}
+                    title={`${field.subject?.name ?? field.subjectName} · ${field.label}`}
+                  >
+                    <span className="block max-w-24 truncate">
+                      {pairedLayout
+                        ? (field.component === 'formative' ? 'গাঠনিক' : field.component === 'summative' ? 'সামষ্টিক' : 'একক')
+                        : (field.subject?.name ?? field.subjectName)}
+                    </span>
+                    <span className="block text-[10px] font-normal opacity-70">({toBanglaNumber(fieldLimit(field))})</span>
+                  </th>
+                );
+              })}
               <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell, GROUP_STYLE.result.edge)}>মোট</th>
               <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell)}>GPA</th>
               <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell)}>গ্রেড</th>
               <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell)}>মেধাক্রম</th>
               {showNewRoll ? <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell)}>নতুন রোল</th> : null}
               <th data-section="result" className={clsx('top-[2.4rem] z-10 text-center', GROUP_STYLE.result.cell)}>মন্তব্য</th>
+              <th
+                data-spacer="true"
+                aria-hidden="true"
+                className="border-0 bg-transparent p-0"
+                style={{ width: endSpacer, minWidth: endSpacer, maxWidth: endSpacer }}
+              />
             </tr>
           </thead>
           <tbody ref={gridRef}>
@@ -721,7 +1049,7 @@ export default function SpreadsheetMarksGrid({
               const rankRow = rankOf(student.id);
               return (
                 <tr key={student.id}>
-                  <td className="sticky left-0 bg-white dark:bg-slate-900">
+                  <td className="sticky left-0 z-10 border-r border-slate-200 bg-white shadow-[4px_0_6px_-4px_rgba(15,23,42,0.25)] dark:border-slate-700 dark:bg-slate-900">
                     <div className="flex items-start gap-1.5">
                       <button
                         type="button"
@@ -753,14 +1081,17 @@ export default function SpreadsheetMarksGrid({
                     </div>
                     <div className="text-[10px] text-slate-400">রোল {toBanglaNumber(student.roll)}</div>
                   </td>
-                  {activeGroups.flatMap((groupKey) => columnGroups[groupKey].map((field) => (
-                    <td
-                      key={field.key}
-                      className={clsx('min-w-16 p-1', GROUP_STYLE[groupKey].cell, GROUP_STYLE[groupKey].edge)}
-                    >
-                      {renderInput(student, field)}
-                    </td>
-                  )))}
+                  {displayColumns.map((field) => {
+                    const groupKey = groupKeyOf(field);
+                    return (
+                      <td
+                        key={field.key}
+                        className={clsx('min-w-16 p-1', GROUP_STYLE[groupKey].cell, GROUP_STYLE[groupKey].edge)}
+                      >
+                        {renderInput(student, field)}
+                      </td>
+                    );
+                  })}
                   <td className={clsx('font-bold', GROUP_STYLE.result.cell, GROUP_STYLE.result.edge)}>{toBanglaNumber(result?.totalMarks ?? 0)}</td>
                   <td className={GROUP_STYLE.result.cell}>{result?.gpa == null ? '—' : formatBanglaDecimal(result.gpa, 2)}</td>
                   <td className={GROUP_STYLE.result.cell}>
@@ -794,6 +1125,12 @@ export default function SpreadsheetMarksGrid({
                         : <span className="text-slate-400 underline decoration-dotted underline-offset-2">মন্তব্য লিখুন</span>}
                     </button>
                   </td>
+                  <td
+                    data-spacer="true"
+                    aria-hidden="true"
+                    className="border-0 bg-transparent p-0"
+                    style={{ width: endSpacer, minWidth: endSpacer, maxWidth: endSpacer }}
+                  />
                 </tr>
               );
             })}
@@ -849,7 +1186,29 @@ export default function SpreadsheetMarksGrid({
                 </button>
               </div>
               <div className="space-y-1.5">
-                {activeGroups.map((groupKey) => (
+                {pairedLayout ? subjectColumns.map(({ subject, fields: subjectFields }) => (
+                  <div
+                    key={`${student.id}-subject-${subject.id}`}
+                    className={clsx('rounded-lg p-1.5', GROUP_STYLE.single.cell, GROUP_STYLE.single.edge)}
+                  >
+                    <p className="mb-1 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                      {subject.name}
+                    </p>
+                    <div className="grid gap-1.5 sm:grid-cols-2">
+                      {subjectFields.map((field) => (
+                        <label key={field.key} className="flex min-w-0 items-center gap-1.5">
+                          <span className="w-20 shrink-0 truncate text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                            {field.component === 'formative' ? 'গাঠনিক' : field.component === 'summative' ? 'সামষ্টিক' : 'একক'}
+                            <span className="block text-[9px] font-normal text-slate-400">
+                              ({toBanglaNumber(fieldLimit(field))})
+                            </span>
+                          </span>
+                          {renderInput(student, field)}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )) : activeGroups.map((groupKey) => (
                   <div
                     key={`${student.id}-${groupKey}`}
                     className={clsx('rounded-lg p-1.5', GROUP_STYLE[groupKey].cell, GROUP_STYLE[groupKey].edge)}
