@@ -1,0 +1,569 @@
+@import './styles/print.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --paper-width: 210mm;
+  }
+
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html {
+    @apply scroll-smooth;
+  }
+
+  body {
+    @apply bg-slate-100 font-bangla text-slate-800 antialiased dark:bg-slate-950 dark:text-slate-100;
+    font-feature-settings: 'kern' 1, 'liga' 1;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Bangla numerals look cramped in monospaced numeric contexts by default. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+  }
+
+  ::selection {
+    @apply bg-brand-600/20;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font-family: inherit;
+  }
+
+  /* Remove spinners from number inputs – marks are entered by keyboard grid. */
+  input[type='number']::-webkit-outer-spin-button,
+  input[type='number']::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  input[type='number'] {
+    -moz-appearance: textfield;
+  }
+}
+
+@layer components {
+  .app-shell {
+    @apply flex min-h-screen bg-slate-100 dark:bg-slate-950;
+  }
+
+  .card {
+    @apply rounded-2xl border border-slate-200/80 bg-white shadow-card dark:border-slate-800 dark:bg-slate-900;
+  }
+
+  .card-pad {
+    @apply p-5 sm:p-6;
+  }
+
+  .btn {
+    @apply inline-flex select-none items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition
+      focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2
+      disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-primary {
+    @apply btn bg-brand-700 text-white shadow-sm hover:bg-brand-800 active:bg-brand-900;
+  }
+
+  .btn-secondary {
+    @apply btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 active:bg-slate-100
+      dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:active:bg-slate-700;
+  }
+
+  .btn-ghost {
+    @apply btn text-slate-600 hover:bg-slate-100 active:bg-slate-200
+      dark:text-slate-300 dark:hover:bg-slate-800 dark:active:bg-slate-700;
+  }
+
+  .btn-danger {
+    @apply btn bg-rose-600 text-white hover:bg-rose-700;
+  }
+
+  .btn-emerald {
+    @apply btn bg-emerald-600 text-white hover:bg-emerald-700;
+  }
+
+  .btn-sm {
+    @apply gap-1.5 rounded-lg px-3 py-1.5 text-xs;
+  }
+
+  .input-base {
+    @apply w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-800
+      placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20
+      disabled:bg-slate-50 disabled:text-slate-400
+      dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:disabled:bg-slate-800/60
+      dark:disabled:text-slate-500 dark:[color-scheme:dark];
+  }
+
+  .label-base {
+    @apply mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300;
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold;
+  }
+
+  .table-base {
+    @apply w-full border-collapse text-sm;
+  }
+
+  .table-base thead th {
+    @apply sticky top-0 z-10 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-2.5
+      text-left text-[11px] font-bold uppercase tracking-wide text-slate-500
+      dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400;
+  }
+
+  .table-base tbody td {
+    @apply border-b border-slate-100 px-3 py-2.5 text-slate-700 dark:border-slate-800 dark:text-slate-200;
+  }
+
+  .table-base tbody tr:hover {
+    @apply bg-brand-50/40 dark:bg-slate-800/60;
+  }
+
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+  }
+
+  .scroll-thin::-webkit-scrollbar {
+    height: 8px;
+    width: 8px;
+  }
+
+  .scroll-thin::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-slate-300 dark:bg-slate-600;
+  }
+
+  .scroll-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  /*
+   * নম্বর গ্রিডের র‍্যাপারের নিজস্ব স্ক্রল বার লুকানো — উপরে একটাই বার
+   * (GridPinnedBar) থাকে, তাই দুটো বার দেখা যাবে না। র‍্যাপার নিজে
+   * স্ক্রলযোগ্যই থাকে (টাচ, কিবোর্ড, প্রোগ্রামেটিক স্ক্রল), শুধু দৃশ্যমান
+   * বারটি লুকানো হয়। বার্ষিক টেবিল (ConsolidatedAnnualTable) এই ক্লাস
+   * ব্যবহার করে না — সেখানে নিচের StickyScrollBar আগের মতোই থাকে।
+   */
+  .grid-scroll-hidden {
+    scrollbar-width: none;
+  }
+
+  .grid-scroll-hidden::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Spreadsheet cell – clear input boundary + active focus ring at 100% zoom.
+   * সংখ্যা যত বড় হবে ঘর তত বড় হবে — কোনো সংখ্যা লুকানো যাবে না। */
+  .mark-cell {
+    @apply h-9 w-auto rounded-md border border-slate-300 bg-white px-1.5 text-center text-sm font-semibold
+      text-slate-800 tabular shadow-sm transition
+      hover:border-brand-400
+      focus:border-brand-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/35
+      disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-500 disabled:shadow-none
+      dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-brand-400
+      dark:focus:border-brand-400 dark:focus:bg-slate-800 dark:disabled:border-slate-700 dark:disabled:bg-slate-900/60
+      dark:disabled:text-slate-500;
+    /* ঘরটা সংখ্যার মাপে বড় হয় (পুরনো ব্রাউজারে `size` অ্যাট্রিবিউটই মাপ দেয়)। */
+    field-sizing: content;
+    min-width: 3.25rem;
+  }
+
+  /* গাঠনিক মূল্যায়ন cells — sky tint so the group is unmistakable. */
+  .mark-cell-formative {
+    @apply border-sky-300 bg-sky-50/80 focus:bg-white dark:border-sky-700 dark:bg-sky-950/40 dark:focus:bg-slate-800;
+  }
+
+  /* সামষ্টিক মূল্যায়ন cells — violet tint (clearly distinct from গাঠনিক). */
+  .mark-cell-summative {
+    @apply border-violet-300 bg-violet-50/80 focus:bg-white dark:border-violet-700 dark:bg-violet-950/40 dark:focus:bg-slate-800;
+  }
+
+  /* Single-score subject (কোনো বিভাজন নেই). */
+  .mark-cell-single {
+    @apply border-slate-300 bg-white focus:bg-white dark:border-slate-600 dark:bg-slate-900 dark:focus:bg-slate-800;
+  }
+
+  .mark-cell-invalid {
+    @apply border-rose-500 bg-rose-50 text-rose-700 focus:border-rose-600 focus:ring-rose-500/35
+      dark:border-rose-500 dark:bg-rose-950/40 dark:text-rose-300;
+  }
+
+  /* Group headers / group tint for the spreadsheet areas.
+     The `thead th.` selector must be strong enough to beat `.table-base thead th`. */
+  .mark-group-head-formative {
+    @apply bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-100;
+  }
+
+  .mark-group-head-summative {
+    @apply bg-violet-100 text-violet-900 dark:bg-violet-950/60 dark:text-violet-100;
+  }
+
+  .mark-group-head-single {
+    @apply bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200;
+  }
+
+  /* ফলাফল তৈরি — light emerald, distinct from গাঠনিক (sky) and সামষ্টিক (violet). */
+  .mark-group-head-result {
+    @apply bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-100;
+  }
+
+  .table-base thead th.mark-group-head-formative {
+    @apply border-b-2 border-sky-300 bg-sky-100 text-sky-900
+      dark:border-sky-700 dark:bg-sky-950/70 dark:text-sky-100;
+  }
+
+  .table-base thead th.mark-group-head-summative {
+    @apply border-b-2 border-violet-300 bg-violet-100 text-violet-900
+      dark:border-violet-700 dark:bg-violet-950/70 dark:text-violet-100;
+  }
+
+  .table-base thead th.mark-group-head-single {
+    @apply border-b-2 border-slate-300 bg-slate-100 text-slate-700
+      dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200;
+  }
+
+  .table-base thead th.mark-group-head-result {
+    @apply border-b-2 border-emerald-300 bg-emerald-100 text-emerald-900
+      dark:border-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-100;
+  }
+
+  .mark-group-cell-formative {
+    @apply bg-sky-50/60 dark:bg-sky-950/20;
+  }
+
+  .mark-group-cell-summative {
+    @apply bg-violet-50/60 dark:bg-violet-950/20;
+  }
+
+  .mark-group-cell-single {
+    @apply bg-slate-50/60 dark:bg-slate-800/30;
+  }
+
+  /* ফলাফল তৈরি work-area cells — very light emerald, text stays fully readable. */
+  .mark-group-cell-result {
+    @apply bg-emerald-50/60 dark:bg-emerald-950/20;
+  }
+}
+
+@layer utilities {
+  .no-print {
+    /* Print rules live in styles/print.css; class kept for explicitness. */
+  }
+
+  .bg-grid-slate {
+    background-image:
+      linear-gradient(to right, rgb(148 163 184 / 0.12) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(148 163 184 / 0.12) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Locked year / locked class — নিষ্ক্রিয় (monochrome) চেহারা.
+ *
+ * A finished year (viewYear ≠ activeYear) or a finished class shows NO
+ * colour at all: blue links, coloured badges, buttons and accents all
+ * turn black (light mode) / near-white (dark mode) on neutral grey, so
+ * the screen reads as inactive at a glance. Applied by adding the
+ * `locked-view` class to a container (AppLayout shell when isReadOnly,
+ * one class's content when isClassLocked, the completed-class panel in
+ * the promotion modal).
+ *
+ * No `filter` is used on containers: a filter on an ancestor would
+ * become the containing block for `position: fixed` descendants (the
+ * pinned grid bar) and break their sticking. Everything here is a plain
+ * colour override with `!important`, scoped strictly to `.locked-view`.
+ * A grayscale filter is used ONLY on leaf media (canvas/img), which have
+ * no positioned descendants. Slate/white/transparent are already neutral
+ * and are left alone — the modal/sidebar backdrops (`bg-slate-900/…`)
+ * must stay dark. `dark:` variants are covered by the `html.dark` block
+ * below (attribute selectors match the `dark:` prefix in the class list).
+ * ------------------------------------------------------------------ */
+.locked-view ::selection {
+  background-color: #cbd5e1 !important;
+  color: #111827 !important;
+}
+
+/*
+ * Text: EVERYTHING turns near-black. A blanket rule is used on purpose — the
+ * colour often comes from `@apply` inside a component class (`btn-secondary`,
+ * `table-base tbody td`, `input-base`, `label-base`), so there is no
+ * `text-slate-*` utility in the DOM for an attribute selector to match. The
+ * requirement is literally "ALL text turns black", so nothing may keep colour.
+ */
+.locked-view,
+.locked-view *,
+.locked-view [class*="text-slate"],
+.locked-view [class*="text-gray"],
+.locked-view [class*="text-zinc"],
+.locked-view [class*="text-neutral"],
+.locked-view [class*="text-stone"],
+.locked-view [class*="text-brand"],
+.locked-view [class*="text-emerald"],
+.locked-view [class*="text-rose"],
+.locked-view [class*="text-sky"],
+.locked-view [class*="text-violet"],
+.locked-view [class*="text-amber"],
+.locked-view [class*="text-orange"],
+.locked-view [class*="text-blue"],
+.locked-view [class*="text-green"],
+.locked-view [class*="text-red"],
+.locked-view [class*="text-teal"],
+.locked-view [class*="text-indigo"],
+.locked-view [class*="text-purple"],
+.locked-view [class*="text-pink"],
+.locked-view [class*="text-yellow"],
+.locked-view [class*="text-lime"],
+.locked-view [class*="text-cyan"],
+.locked-view [class*="text-white"] {
+  color: #111827 !important;
+}
+
+/* Links stay recognisable without colour: black + underline. */
+.locked-view a {
+  color: #111827 !important;
+  text-decoration: underline;
+}
+
+/*
+ * A dark neutral chip that carried white text (the banner's "সক্রিয় সালে ফিরুন"
+ * button) would become black-on-dark; in a locked view it turns into the same
+ * light grey chip with black text as every other control.
+ */
+.locked-view [class*="bg-slate-7"][class*="text-white"],
+.locked-view [class*="bg-slate-8"][class*="text-white"],
+.locked-view [class*="bg-slate-9"][class*="text-white"],
+.locked-view [class*="bg-black"][class*="text-white"] {
+  background-color: #f1f5f9 !important;
+  background-image: none !important;
+  color: #111827 !important;
+}
+
+/* Backgrounds: every coloured background utility turns light grey. */
+.locked-view [class*="bg-brand"],
+.locked-view [class*="bg-emerald"],
+.locked-view [class*="bg-rose"],
+.locked-view [class*="bg-sky"],
+.locked-view [class*="bg-violet"],
+.locked-view [class*="bg-amber"],
+.locked-view [class*="bg-orange"],
+.locked-view [class*="bg-blue"],
+.locked-view [class*="bg-green"],
+.locked-view [class*="bg-red"],
+.locked-view [class*="bg-teal"],
+.locked-view [class*="bg-indigo"],
+.locked-view [class*="bg-purple"],
+.locked-view [class*="bg-pink"],
+.locked-view [class*="bg-yellow"],
+.locked-view [class*="bg-lime"],
+.locked-view [class*="bg-cyan"],
+.locked-view [class*="bg-gradient"] {
+  background-color: #f1f5f9 !important;
+  background-image: none !important;
+}
+
+/* Coloured borders turn neutral grey. */
+.locked-view [class*="border-brand"],
+.locked-view [class*="border-emerald"],
+.locked-view [class*="border-rose"],
+.locked-view [class*="border-sky"],
+.locked-view [class*="border-violet"],
+.locked-view [class*="border-amber"],
+.locked-view [class*="border-orange"],
+.locked-view [class*="border-blue"],
+.locked-view [class*="border-green"],
+.locked-view [class*="border-red"],
+.locked-view [class*="border-teal"],
+.locked-view [class*="border-indigo"],
+.locked-view [class*="border-purple"],
+.locked-view [class*="border-pink"],
+.locked-view [class*="border-yellow"],
+.locked-view [class*="border-lime"],
+.locked-view [class*="border-cyan"] {
+  border-color: #cbd5e1 !important;
+}
+
+/* Focus rings turn grey. */
+.locked-view [class*="ring-"] {
+  --tw-ring-color: #94a3b8 !important;
+}
+
+/* Component classes that carry colour via @apply (no utility in the DOM). */
+.locked-view .btn-primary,
+.locked-view .btn-danger,
+.locked-view .btn-emerald {
+  background-color: #f1f5f9 !important;
+  background-image: none !important;
+  color: #111827 !important;
+  border-color: #cbd5e1 !important;
+}
+
+.locked-view .mark-cell-formative,
+.locked-view .mark-cell-summative,
+.locked-view .mark-cell-invalid,
+.locked-view .mark-group-head-formative,
+.locked-view .mark-group-head-summative,
+.locked-view .mark-group-head-result,
+.locked-view .mark-group-cell-formative,
+.locked-view .mark-group-cell-summative,
+.locked-view .mark-group-cell-result,
+.locked-view .table-base thead th.mark-group-head-formative,
+.locked-view .table-base thead th.mark-group-head-summative,
+.locked-view .table-base thead th.mark-group-head-result {
+  background-color: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+  color: #111827 !important;
+}
+
+.locked-view .table-base tbody tr:hover {
+  background-color: #f1f5f9 !important;
+}
+
+/* Hover/focus must not flash colour back in. */
+.locked-view *:hover,
+.locked-view *:focus {
+  color: #111827 !important;
+}
+
+/* Charts and photos are drawn pixels — grayscale them as leaves. */
+.locked-view canvas,
+.locked-view img {
+  filter: grayscale(1) !important;
+}
+
+/* Dark mode: same treatment, near-white text on dark grey. */
+html.dark .locked-view ::selection {
+  background-color: #475569 !important;
+  color: #f1f5f9 !important;
+}
+
+html.dark .locked-view,
+html.dark .locked-view *,
+html.dark .locked-view [class*="text-slate"],
+html.dark .locked-view [class*="text-gray"],
+html.dark .locked-view [class*="text-zinc"],
+html.dark .locked-view [class*="text-neutral"],
+html.dark .locked-view [class*="text-stone"],
+html.dark .locked-view [class*="text-brand"],
+html.dark .locked-view [class*="text-emerald"],
+html.dark .locked-view [class*="text-rose"],
+html.dark .locked-view [class*="text-sky"],
+html.dark .locked-view [class*="text-violet"],
+html.dark .locked-view [class*="text-amber"],
+html.dark .locked-view [class*="text-orange"],
+html.dark .locked-view [class*="text-blue"],
+html.dark .locked-view [class*="text-green"],
+html.dark .locked-view [class*="text-red"],
+html.dark .locked-view [class*="text-teal"],
+html.dark .locked-view [class*="text-indigo"],
+html.dark .locked-view [class*="text-purple"],
+html.dark .locked-view [class*="text-pink"],
+html.dark .locked-view [class*="text-yellow"],
+html.dark .locked-view [class*="text-lime"],
+html.dark .locked-view [class*="text-cyan"],
+html.dark .locked-view [class*="text-white"] {
+  color: #f1f5f9 !important;
+}
+
+html.dark .locked-view a {
+  color: #f1f5f9 !important;
+}
+
+html.dark .locked-view [class*="bg-slate-7"][class*="text-white"],
+html.dark .locked-view [class*="bg-slate-8"][class*="text-white"],
+html.dark .locked-view [class*="bg-slate-9"][class*="text-white"],
+html.dark .locked-view [class*="bg-black"][class*="text-white"] {
+  background-color: #334155 !important;
+  background-image: none !important;
+  color: #f1f5f9 !important;
+}
+
+html.dark .locked-view [class*="bg-brand"],
+html.dark .locked-view [class*="bg-emerald"],
+html.dark .locked-view [class*="bg-rose"],
+html.dark .locked-view [class*="bg-sky"],
+html.dark .locked-view [class*="bg-violet"],
+html.dark .locked-view [class*="bg-amber"],
+html.dark .locked-view [class*="bg-orange"],
+html.dark .locked-view [class*="bg-blue"],
+html.dark .locked-view [class*="bg-green"],
+html.dark .locked-view [class*="bg-red"],
+html.dark .locked-view [class*="bg-teal"],
+html.dark .locked-view [class*="bg-indigo"],
+html.dark .locked-view [class*="bg-purple"],
+html.dark .locked-view [class*="bg-pink"],
+html.dark .locked-view [class*="bg-yellow"],
+html.dark .locked-view [class*="bg-lime"],
+html.dark .locked-view [class*="bg-cyan"],
+html.dark .locked-view [class*="bg-gradient"] {
+  background-color: #334155 !important;
+  background-image: none !important;
+}
+
+html.dark .locked-view [class*="border-brand"],
+html.dark .locked-view [class*="border-emerald"],
+html.dark .locked-view [class*="border-rose"],
+html.dark .locked-view [class*="border-sky"],
+html.dark .locked-view [class*="border-violet"],
+html.dark .locked-view [class*="border-amber"],
+html.dark .locked-view [class*="border-orange"],
+html.dark .locked-view [class*="border-blue"],
+html.dark .locked-view [class*="border-green"],
+html.dark .locked-view [class*="border-red"],
+html.dark .locked-view [class*="border-teal"],
+html.dark .locked-view [class*="border-indigo"],
+html.dark .locked-view [class*="border-purple"],
+html.dark .locked-view [class*="border-pink"],
+html.dark .locked-view [class*="border-yellow"],
+html.dark .locked-view [class*="border-lime"],
+html.dark .locked-view [class*="border-cyan"] {
+  border-color: #475569 !important;
+}
+
+html.dark .locked-view .btn-primary,
+html.dark .locked-view .btn-danger,
+html.dark .locked-view .btn-emerald {
+  background-color: #334155 !important;
+  background-image: none !important;
+  color: #f1f5f9 !important;
+  border-color: #475569 !important;
+}
+
+html.dark .locked-view .mark-cell-formative,
+html.dark .locked-view .mark-cell-summative,
+html.dark .locked-view .mark-cell-invalid,
+html.dark .locked-view .mark-group-head-formative,
+html.dark .locked-view .mark-group-head-summative,
+html.dark .locked-view .mark-group-head-result,
+html.dark .locked-view .mark-group-cell-formative,
+html.dark .locked-view .mark-group-cell-summative,
+html.dark .locked-view .mark-group-cell-result,
+html.dark .locked-view .table-base thead th.mark-group-head-formative,
+html.dark .locked-view .table-base thead th.mark-group-head-summative,
+html.dark .locked-view .table-base thead th.mark-group-head-result {
+  background-color: #1e293b !important;
+  border-color: #475569 !important;
+  color: #f1f5f9 !important;
+}
+
+html.dark .locked-view .table-base tbody tr:hover {
+  background-color: #334155 !important;
+}
+
+html.dark .locked-view *:hover,
+html.dark .locked-view *:focus {
+  color: #f1f5f9 !important;
+}

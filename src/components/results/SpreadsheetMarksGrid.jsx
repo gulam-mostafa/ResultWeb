@@ -50,6 +50,15 @@ import GridPinnedBar from './GridPinnedBar.jsx';
  *   বদলালে লেখা নম্বর হারায় না।
  * • অটো এগিয়ে যাওয়া: নির্দিষ্ট ডিজিট (১/২/৩, ডিফল্ট ২) লিখলেই ফোকাস ডানে/
  *   নিচে/বামে পরের সম্পাদনযোগ্য ঘরে যায় (বন্ধও করা যায়; localStorage)।
+ *   ডানে সারির শেষে থামে না — গ্রুপ-সাজানোতে শেষ গাঠনিকের পর পরের
+ *   শিক্ষার্থীর প্রথম গাঠনিকে (সামষ্টিকেও তাই), পাশাপাশি-সাজানোতে শেষ
+ *   বিষয়ের সামষ্টিকের পর পরের শিক্ষার্থীর প্রথম গাঠনিকে ঘুরে আসে।
+ * • বিষয় ধরে (নতুন দিক, শুধু পাশাপাশি-সাজানোতে): এক শিক্ষার্থীর গাঠনিক →
+ *   তার সামষ্টিক → পরের শিক্ষার্থীর গাঠনিক → সামষ্টিক … এক বিষয় ধরে নিচে;
+ *   বিষয় শেষ হলে পরের বিষয়ের প্রথম শিক্ষার্থী থেকে। এই দিক বাছলেই টিক
+ *   নিজে বসে; টিক তুললে দিক নিচে-তে ফিরে যায়।
+ * • নিচে নামার সময় পরের শিক্ষার্থীর রো আগেই দেখা যায় (scroll-ahead):
+ *   ফোকাসের রো কখনো পর্দার একদম নিচের কিনারায় আটকে থাকে না।
  * • টেবিলের শেষে মাপা অতিরিক্ত স্ক্রল-জায়গা থাকে, যাতে উপরের স্ক্রল বার
  *   একদম শেষে টানলে শেষ নম্বর কলামটি আটকে-থাকা শিক্ষার্থী কলামের ঠিক
  *   পাশে এসে দাঁড়ায় — নাম দেখে শেষ বিষয়ের নম্বর দেওয়া যায়।
@@ -216,14 +225,19 @@ export default function SpreadsheetMarksGrid({
    * বিষয় অনুযায়ী গাঠনিক+সামষ্টিক পাশাপাশি দেখানো হবে কি না (ডিফল্ট: না —
    * আগের গ্রুপ করা সাজানো)। পছন্দ localStorage-এ থাকে।
    */
-  const [paired, setPaired] = useState(() => readStored(PAIRED_STORAGE_KEY) === '1');
+  const [paired, setPaired] = useState(
+    () => readStored(PAIRED_STORAGE_KEY) === '1'
+      // 'বিষয় ধরে' দিক মনে থাকলে টিকও বসানো থাকে (ওই দিক টিক ছাড়া চলে না)।
+      || readStored(AUTO_DIRECTION_STORAGE_KEY) === 'subject',
+  );
   /**
    * অটো এগিয়ে যাওয়া: দিক (ডিফল্ট ডানে) ও ডিজিট সংখ্যা (ডিফল্ট ২)।
-   * 'off' = বন্ধ। পছন্দ localStorage-এ থাকে।
+   * 'subject' = বিষয় ধরে (শুধু পাশাপাশি-সাজানোতে), 'off' = বন্ধ।
+   * পছন্দ localStorage-এ থাকে।
    */
   const [autoDirection, setAutoDirection] = useState(() => {
     const stored = readStored(AUTO_DIRECTION_STORAGE_KEY);
-    return ['right', 'down', 'left', 'off'].includes(stored) ? stored : 'right';
+    return ['right', 'down', 'left', 'subject', 'off'].includes(stored) ? stored : 'right';
   });
   const [autoDigits, setAutoDigits] = useState(() => {
     const stored = Number(readStored(AUTO_DIGITS_STORAGE_KEY));
@@ -499,10 +513,36 @@ export default function SpreadsheetMarksGrid({
   }, [displayColumns.length, visibleInputs]);
 
   /**
+   * Scroll-ahead: ফোকাসের রো-র নিচে অন্তত পরের শিক্ষার্থীর রোটা পুরো
+   * দেখা যেতে হবে — টাইপ করতে করতে নিচে নামলে পরের জন কে সেটা আগেই
+   * বোঝা যায়, চলতি রো পর্দার একদম নিচের কিনারায় আটকে থাকে না।
+   * পেজ স্ক্রলই এখানে উল্লম্ব স্ক্রল (ডেস্কটপ টেবিল/মোবাইল কার্ড দুটোই)।
+   */
+  const scrollAhead = useCallback((input) => {
+    const rowEl = input?.closest?.('[data-grid-row]');
+    if (!rowEl) return;
+    const nextRow = rowEl.nextElementSibling;
+    const anchor = nextRow ?? rowEl;
+    const rect = anchor.getBoundingClientRect();
+    const overflow = rect.bottom - window.innerHeight;
+    if (overflow > 0) window.scrollBy({ top: overflow + 8, behavior: 'instant' });
+  }, []);
+
+  /**
    * অটো এগিয়ে যাওয়া — চলতি ঘর থেকে নির্দিষ্ট দিকে পরের সম্পাদনযোগ্য
-   * ঘরে ফোকাস (লক/ডিজেবল ঘর পেরিয়ে যায়)। সারি/কলামের শেষে থেমে যায়,
-   * ঘুরে (wrap) আসে না। নতুন ঘরের লেখা সিলেক্ট থাকে, যাতে সরাসরি
-   * ওভাররাইট করা যায়।
+   * ঘরে ফোকাস (লক/ডিজেবল ঘর পেরিয়ে যায়)। নতুন ঘরের লেখা সিলেক্ট
+   * থাকে, যাতে সরাসরি ওভাররাইট করা যায়।
+   *
+   * দিক অনুযায়ী ক্রম (sequence) বানিয়ে চলতি ঘরের পরের খোলা ঘরটাই লক্ষ্য:
+   * • বিষয় ধরে (শুধু পাশাপাশি-সাজানো): প্রতি বিষয়ে সব শিক্ষার্থীর
+   *   গাঠনিক→সামষ্টিক জোড়া নিচে নামে; বিষয় শেষ হলে পরের বিষয়ের
+   *   প্রথম শিক্ষার্থী; একদম শেষে থামে। টিক না থাকলে নিচে-এর মতো চলে।
+   * • ডানে, গ্রুপ-সাজানো: একই গ্রুপে (গাঠনিক/সামষ্টিক/একক) ডানে;
+   *   গ্রুপের শেষ বিষয়ের পর পরের শিক্ষার্থীর ওই গ্রুপের প্রথম ঘরে
+   *   ঘুরে আসে (অন্য গ্রুপে ঢোকে না); শেষ শিক্ষার্থীতে থামে।
+   * • ডানে, পাশাপাশি-সাজানো: গা→সা→পরের বিষয়… সারির শেষের পর পরের
+   *   শিক্ষার্থীর প্রথম গাঠনিকে; শেষ শিক্ষার্থীতে থামে।
+   * • বামে/নিচে: আগের মতোই, প্রান্তে থামে (ঘোরে না)।
    */
   const advanceFrom = useCallback((currentInput) => {
     if (autoDirection === 'off' || !currentInput) return;
@@ -510,15 +550,53 @@ export default function SpreadsheetMarksGrid({
     const index = inputs.indexOf(currentInput);
     if (index < 0) return;
     const width = Math.max(1, displayColumns.length);
+    const rowCount = Math.ceil(inputs.length / width);
     const row = Math.floor(index / width);
     const column = index % width;
+    const direction = autoDirection === 'subject' && !pairedLayout ? 'down' : autoDirection;
     let target = null;
-    if (autoDirection === 'right' || autoDirection === 'left') {
-      const step = autoDirection === 'right' ? 1 : -1;
-      for (let i = index + step; i >= 0 && i < inputs.length && Math.floor(i / width) === row; i += step) {
+    const nextEnabledIn = (sequence) => {
+      const at = sequence.indexOf(index);
+      if (at < 0) return null;
+      for (let i = at + 1; i < sequence.length; i += 1) {
+        if (!inputs[sequence[i]].disabled) return inputs[sequence[i]];
+      }
+      return null;
+    };
+    if (direction === 'subject') {
+      // বিষয় ধরে: বিষয় → শিক্ষার্থী → (গাঠনিক, সামষ্টিক) ক্রম।
+      const columnOf = new Map(displayColumns.map((field, col) => [field.key, col]));
+      const sequence = [];
+      subjectColumns.forEach(({ fields: subjectFields }) => {
+        for (let r = 0; r < rowCount; r += 1) {
+          subjectFields.forEach((field) => {
+            const col = columnOf.get(field.key);
+            if (col !== undefined && r * width + col < inputs.length) sequence.push(r * width + col);
+          });
+        }
+      });
+      target = nextEnabledIn(sequence);
+    } else if (direction === 'right' && !pairedLayout) {
+      // ডানে (গ্রুপ): শুধু চলতি গ্রুপের কলামগুলো, সারি ধরে ঘুরে আসে।
+      const group = groupKeyOf(displayColumns[column]);
+      const groupColumns = displayColumns
+        .map((field, col) => (groupKeyOf(field) === group ? col : -1))
+        .filter((col) => col >= 0);
+      const sequence = [];
+      for (let r = 0; r < rowCount; r += 1) {
+        groupColumns.forEach((col) => {
+          if (r * width + col < inputs.length) sequence.push(r * width + col);
+        });
+      }
+      target = nextEnabledIn(sequence);
+    } else if (direction === 'right') {
+      // ডানে (পাশাপাশি): পুরো গ্রিড সারি ধরে — সারি শেষে পরের জন।
+      target = nextEnabledIn(inputs.map((_, i) => i));
+    } else if (direction === 'left') {
+      for (let i = index - 1; i >= 0 && Math.floor(i / width) === row; i -= 1) {
         if (!inputs[i].disabled) { target = inputs[i]; break; }
       }
-    } else if (autoDirection === 'down') {
+    } else if (direction === 'down') {
       for (let i = index + width; i < inputs.length; i += width) {
         if (!inputs[i].disabled) { target = inputs[i]; break; }
       }
@@ -526,8 +604,9 @@ export default function SpreadsheetMarksGrid({
     if (target) {
       target.focus();
       target.select?.();
+      scrollAhead(target);
     }
-  }, [autoDirection, displayColumns.length, visibleInputs]);
+  }, [autoDirection, displayColumns, pairedLayout, scrollAhead, subjectColumns, visibleInputs]);
 
   /**
    * ঘরে লেখা — আগের মতোই ড্রাফট বসে; সঙ্গে অটো-এগিয়ে-যাওয়ার ডিজিট
@@ -894,7 +973,14 @@ export default function SpreadsheetMarksGrid({
                   type="checkbox"
                   className="h-4 w-4 accent-brand-700"
                   checked={paired}
-                  onChange={(event) => setPaired(event.target.checked)}
+                  onChange={(event) => {
+                    setPaired(event.target.checked);
+                    // 'বিষয় ধরে' শুধু পাশাপাশি-সাজানোতে চলে — টিক তুললে
+                    // দিক নিচে-তে ফিরে যায় (একই ধারার নিচে-নামা চলন)।
+                    if (!event.target.checked && autoDirection === 'subject') {
+                      setAutoDirection('down');
+                    }
+                  }}
                 />
                 বিষয় অনুযায়ী গাঠনিক+সামষ্টিক পাশাপাশি
               </label>
@@ -904,14 +990,19 @@ export default function SpreadsheetMarksGrid({
                 <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                   অটো এগিয়ে যান
                   <select
-                    className="input-base w-24 py-1 text-xs"
+                    className="input-base w-28 py-1 text-xs"
                     value={autoDirection}
-                    onChange={(event) => setAutoDirection(event.target.value)}
+                    onChange={(event) => {
+                      setAutoDirection(event.target.value);
+                      // 'বিষয় ধরে' বাছলেই পাশাপাশি টিক নিজে বসে যায়।
+                      if (event.target.value === 'subject') setPaired(true);
+                    }}
                     aria-label="অটো এগিয়ে যাওয়ার দিক"
                   >
                     <option value="right">ডানে</option>
                     <option value="down">নিচে</option>
                     <option value="left">বামে</option>
+                    <option value="subject" disabled={!canPair}>বিষয় ধরে</option>
                     <option value="off">বন্ধ</option>
                   </select>
                 </label>
@@ -1048,7 +1139,7 @@ export default function SpreadsheetMarksGrid({
               const golden = goldenOf(student.id);
               const rankRow = rankOf(student.id);
               return (
-                <tr key={student.id}>
+                <tr key={student.id} data-grid-row="true">
                   <td className="sticky left-0 z-10 border-r border-slate-200 bg-white shadow-[4px_0_6px_-4px_rgba(15,23,42,0.25)] dark:border-slate-700 dark:bg-slate-900">
                     <div className="flex items-start gap-1.5">
                       <button
@@ -1144,7 +1235,7 @@ export default function SpreadsheetMarksGrid({
           const golden = goldenOf(student.id);
           const rankRow = rankOf(student.id);
           return (
-            <div key={student.id} className="p-3">
+            <div key={student.id} data-grid-row="true" className="p-3">
               <div className="mb-2 flex items-start justify-between gap-2">
                 <div className="flex items-start gap-1.5">
                   <button
